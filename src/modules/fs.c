@@ -67,7 +67,7 @@ static int flash_erase(const struct lfs_config *c, lfs_block_t block) {
 }
 
 static int flash_sync(const struct lfs_config *c) {
-    sfe_setup_psram(SFE_RP2350_XIP_CSI_PIN);
+    sfe_setup_psram(PICO_PSRAM_CS_PIN);
     psramActive = true;
     return 0;
 }

@@ -1,3 +1,6 @@
+#include <board/defs.h>
+#ifdef CRAFTOS_PICO2_MODEM_CYW43
+
 #include <cyw43_config_craftos.h>
 #include "peripheral.hpp"
 #include <FreeRTOS.h>
@@ -251,3 +254,5 @@ struct peripheral peripheral_modem = {
     modem_open,
     modem_close
 };
+
+#endif

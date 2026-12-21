@@ -1,3 +1,6 @@
+#include <board/defs.h>
+#ifdef CRAFTOS_PICO2_SCREEN_ST7789
+
 #include "screen.hpp"
 #include <FreeRTOS.h>
 #include <task.h>
@@ -13,7 +16,8 @@
 
 static pimoroni::ST7789 display(320, 240, pimoroni::Rotation::ROTATE_0, false, pimoroni::get_spi_pins(pimoroni::BG_SPI_FRONT));
 static pimoroni::RGBLED led(26, 27, 28);
-uint16_t framebuffer[320 * 240];
+static uint16_t _framebuffer[320 * 240];
+uint16_t * framebuffer = &_framebuffer;
 uint32_t rgbLEDColor = 0x004000;
 static pimoroni::PicoGraphics_PenRGB565 graphics(320, 240, framebuffer);
 static SemaphoreHandle_t screen_sem;
@@ -64,3 +68,5 @@ void screen_deinit(void) {
     led.set_rgb(0, 0, 0);
     memset(framebuffer, 0, sizeof(framebuffer));
 }
+
+#endif

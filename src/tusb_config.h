@@ -30,6 +30,8 @@
  extern "C" {
 #endif
 
+#include <board/defs.h>
+
 //--------------------------------------------------------------------
 // Common Configuration
 //--------------------------------------------------------------------
@@ -45,9 +47,10 @@
 #define CFG_TUSB_OS           OPT_OS_FREERTOS
 #endif
 
-#ifndef CFG_TUSB_DEBUG
-#define CFG_TUSB_DEBUG        0
-#endif
+//#ifndef CFG_TUSB_DEBUG
+#undef CFG_TUSB_DEBUG
+#define CFG_TUSB_DEBUG        3
+//#endif
 
 /* USB DMA on some MCUs can only access a specific SRAM region with restriction on alignment.
  * Tinyusb use follows macros to declare transferring memory so that they can be put
@@ -67,6 +70,13 @@
 //--------------------------------------------------------------------
 // Host Configuration
 //--------------------------------------------------------------------
+
+#ifdef CRAFTOS_PICO2_USB_PIO
+#ifdef CFG_TUH_RPI_PIO_USB
+#undef CFG_TUH_RPI_PIO_USB
+#endif
+#define CFG_TUH_RPI_PIO_USB 1
+#endif
 
 // Enable Host stack
 #define CFG_TUH_ENABLED       1
@@ -103,7 +113,7 @@
 // Size of buffer to hold descriptors and other data used for enumeration
 #define CFG_TUH_ENUMERATION_BUFSIZE 256
 
-#define CFG_TUH_HUB                 1 // number of supported hubs
+#define CFG_TUH_HUB                 4 // number of supported hubs
 #define CFG_TUH_CDC                 0 // CDC ACM
 #define CFG_TUH_CDC_FTDI            0 // FTDI Serial.  FTDI is not part of CDC class, only to re-use CDC driver API
 #define CFG_TUH_CDC_CP210X          0 // CP210x Serial. CP210X is not part of CDC class, only to re-use CDC driver API
@@ -118,8 +128,6 @@
 //------------- HID -------------//
 #define CFG_TUH_HID_EPIN_BUFSIZE    64
 #define CFG_TUH_HID_EPOUT_BUFSIZE   64
-
-
 #ifdef __cplusplus
  }
 #endif

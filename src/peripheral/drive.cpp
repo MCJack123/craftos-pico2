@@ -1,3 +1,5 @@
+#include <board/defs.h>
+#include <stdint.h>
 #include "peripheral.hpp"
 #include <FreeRTOS.h>
 extern "C" {
@@ -22,10 +24,10 @@ static struct disk_info {
 
 /* Configuration of RP2040 hardware SPI object */
 static spi_t spi_left = {
-    .hw_inst = spi1,  // RP2040 SPI component
-    .miso_gpio = 8,
-    .mosi_gpio = 11,
-    .sck_gpio = 10,    // GPIO number (not Pico pin number)
+    .hw_inst = CRAFTOS_PICO2_DRIVE_SD0_SPI,  // RP2040 SPI component
+    .miso_gpio = CRAFTOS_PICO2_DRIVE_SD0_PIN_MISO,
+    .mosi_gpio = CRAFTOS_PICO2_DRIVE_SD0_PIN_MOSI,
+    .sck_gpio = CRAFTOS_PICO2_DRIVE_SD0_PIN_SCK,    // GPIO number (not Pico pin number)
     .baud_rate = 12'000'000,  // Actual frequency: 10416666.
     .DMA_IRQ_num = DMA_IRQ_1
 };
@@ -35,7 +37,7 @@ SemaphoreHandle_t * spi1_mutex = &spi_left.mutex;
 /* SPI Interface */
 static sd_spi_if_t spi_if_left = {
     .spi = &spi_left,  // Pointer to the SPI driving this card
-    .ss_gpio = 9  // The SPI slave select GPIO for this SD card
+    .ss_gpio = CRAFTOS_PICO2_DRIVE_SD0_PIN_CS  // The SPI slave select GPIO for this SD card
 };
 
 /* Configuration of the SD Card socket object */
@@ -49,12 +51,14 @@ static sd_card_t sd_card_left = {
     .cache_sectors = 32
 };
 
+#ifdef CRAFTOS_PICO2_DRIVE_SD1_SPI
+
 /* Configuration of RP2040 hardware SPI object */
 static spi_t spi_right = {
-    .hw_inst = spi0,  // RP2040 SPI component
-    .miso_gpio = 32,
-    .mosi_gpio = 35,
-    .sck_gpio = 34,    // GPIO number (not Pico pin number)
+    .hw_inst = CRAFTOS_PICO2_DRIVE_SD1_SPI,  // RP2040 SPI component
+    .miso_gpio = CRAFTOS_PICO2_DRIVE_SD1_PIN_MISO,
+    .mosi_gpio = CRAFTOS_PICO2_DRIVE_SD1_PIN_MOSI,
+    .sck_gpio = CRAFTOS_PICO2_DRIVE_SD1_PIN_SCK,    // GPIO number (not Pico pin number)
     .baud_rate = 12'000'000,  // Actual frequency: 10416666.
     .DMA_IRQ_num = DMA_IRQ_0
 };
@@ -64,7 +68,7 @@ SemaphoreHandle_t * spi0_mutex = &spi_right.mutex;
 /* SPI Interface */
 static sd_spi_if_t spi_if_right = {
     .spi = &spi_right,  // Pointer to the SPI driving this card
-    .ss_gpio = 33  // The SPI slave select GPIO for this SD card
+    .ss_gpio = CRAFTOS_PICO2_DRIVE_SD1_PIN_CS  // The SPI slave select GPIO for this SD card
 };
 
 /* Configuration of the SD Card socket object */
@@ -78,14 +82,29 @@ static sd_card_t sd_card_right = {
     .cache_sectors = 32
 };
 
+#else
+
+SemaphoreHandle_t _spi0_mutex;
+SemaphoreHandle_t * spi0_mutex = &_spi0_mutex;
+
+#endif
+
 /* ********************************************************************** */
 
-size_t sd_get_num() { return 2; }
+size_t sd_get_num() {
+#ifdef CRAFTOS_PICO2_DRIVE_SD1_SPI
+    return 2;
+#else
+    return 1;
+#endif
+}
 
 sd_card_t *sd_get_by_num(size_t num) {
     switch (num) {
         case 0: return &sd_card_left;
+#ifdef CRAFTOS_PICO2_DRIVE_SD1_SPI
         case 1: return &sd_card_right;
+#endif
         default: return NULL;
     }
 }
@@ -154,7 +173,11 @@ static int drive_getDiskID(lua_State *L) {
 
 static bool drive_mount(bool right) {
     // why does the driver reset SS on deinit but not set it up on init?
+#ifdef CRAFTOS_PICO2_DRIVE_SD1_SPI
     sd_spi_if_t * sd = right ? &spi_if_right : &spi_if_left;
+#else
+    sd_spi_if_t * sd = &spi_if_left;
+#endif
     gpio_init(sd->ss_gpio);
     gpio_put(sd->ss_gpio, 1);  // Avoid any glitches when enabling output
     gpio_set_dir(sd->ss_gpio, GPIO_OUT);
@@ -202,6 +225,17 @@ static int drive_ejectDisk(lua_State *L) {
     return 0;
 }
 
+#ifdef CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC
+#if CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC == 1
+int drive_get_det() {
+    gpio_set_function(CRAFTOS_PICO2_DRIVE_SD0_PIN_DET, GPIO_FUNC_SIO);
+    gpio_set_dir(CRAFTOS_PICO2_DRIVE_SD0_PIN_DET, false);
+    gpio_set_pulls(CRAFTOS_PICO2_DRIVE_SD0_PIN_DET, true, false);
+    return gpio_get(CRAFTOS_PICO2_DRIVE_SD0_PIN_DET) ? 0x20 : 0;
+}
+#endif
+#endif
+
 static void drive_poll(void* isRight) {
     bool isMounted = false, mountSuccess = true;
     while (true) {
@@ -225,7 +259,11 @@ static void drive_poll(void* isRight) {
         }
     }
     if (isMounted) drive_unmount(isRight != NULL);
+#ifdef CRAFTOS_PICO2_DRIVE_SD1_SPI
     sd_spi_if_t * sd = isRight ? &spi_if_right : &spi_if_left;
+#else
+    sd_spi_if_t * sd = &spi_if_left;
+#endif
     gpio_set_function(sd->spi->miso_gpio, GPIO_FUNC_NULL);
     gpio_set_function(sd->spi->mosi_gpio, GPIO_FUNC_NULL);
     gpio_set_function(sd->spi->sck_gpio, GPIO_FUNC_NULL);
@@ -234,7 +272,11 @@ static void drive_poll(void* isRight) {
 }
 
 static int drive_open(bool right, void** userp_out) {
+#ifdef CRAFTOS_PICO2_DRIVE_SD1_SPI
     sd_spi_if_t * sd = right ? &spi_if_right : &spi_if_left;
+#else
+    sd_spi_if_t * sd = &spi_if_left;
+#endif
     gpio_set_function(sd->spi->miso_gpio, GPIO_FUNC_SPI);
     gpio_set_function(sd->spi->mosi_gpio, GPIO_FUNC_SPI);
     gpio_set_function(sd->spi->sck_gpio, GPIO_FUNC_SPI);

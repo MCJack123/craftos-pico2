@@ -12,8 +12,9 @@ if (EXISTS ${picoVscode})
     include(${picoVscode})
 endif()
 # ====================================================================================
-set(PICO_BOARD pimoroni_pico_plus2_rp2350 CACHE STRING "Board type")
+set(PICO_BOARD adafruit_fruit_jam CACHE STRING "Board type")
 set(PICO_CYW43_SUPPORTED ON)
+set(PICO_PIO_USB_PATH "${CMAKE_SOURCE_DIR}/vendor/Pico-PIO-USB")
 
 cmake_minimum_required(VERSION 3.12)
 
@@ -29,10 +30,10 @@ include(pimoroni_pico_import.cmake)
 set(FREERTOS_KERNEL_PATH "${CMAKE_SOURCE_DIR}/vendor/FreeRTOS-Kernel")
 include(FreeRTOS_Kernel_import.cmake)
 
-project(craftos-pico2 C CXX)
+project(craftos-pico2 C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DPICO_MALLOC_PANIC=0 -DPICO_MAX_SHARED_IRQ_HANDLERS=8 -DCYW43_CONFIG_FILE='<cyw43_config_craftos.h>'")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DPICO_MALLOC_PANIC=0 -DPICO_MAX_SHARED_IRQ_HANDLERS=8 -DCYW43_CONFIG_FILE='<cyw43_config_craftos.h>' -DHTTP_WEBSOCK=1 -DCFG_OS_FREERTOS=1 -DSFE_RP2350_XIP_CSI_PIN=47")
 set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -DPICO_MAX_SHARED_IRQ_HANDLERS=8")
 set(CMAKE_C_FLAGS_DEBUG "-g -O0")
 
@@ -48,10 +49,10 @@ include_directories(craftos2-pico
     vendor/freertos-fat/src/FreeRTOS+FAT+CLI/portable/RP2040/
 )
 add_executable(craftos-pico2
-    src/modules/terminal.cpp src/modules/fs.c src/modules/fs_lfs.c src/modules/fs_fat.c
-    src/drivers/hid.cpp src/drivers/screen.cpp src/drivers/audio.c src/drivers/1wire.c
+    src/modules/terminal.cpp src/modules/fs.c src/modules/fs_lfs.c src/modules/fs_fat.c #src/modules/http.cpp
+    src/drivers/hid.cpp src/drivers/screen_st7789.cpp src/drivers/screen_hstx.cpp src/drivers/audio.c src/drivers/1wire.c src/drivers/usb-pio.cpp
     src/peripheral/peripheral_detect.cpp
-    src/peripheral/drive.cpp src/peripheral/speaker.cpp src/peripheral/modem.cpp
+    src/peripheral/drive.cpp src/peripheral/speaker.cpp src/peripheral/modem_cyw43.cpp src/peripheral/modem_esp32c6.cpp
     src/machine.cpp src/event.cpp src/funcs.cpp
     src/craftos2_rom.c
     src/main.cpp
@@ -98,20 +99,28 @@ include(drivers/rgbled/rgbled)
 include(libraries/pico_graphics/pico_graphics)
 add_subdirectory(vendor/sparkfun-pico/sparkfun_pico)
 add_subdirectory(vendor/craftos-base)
+add_subdirectory(vendor/pico-arduino-compat/arduino-compat)
+add_subdirectory(vendor/adafruit-dvi-hstx)
+add_subdirectory(vendor/Pico-PIO-USB)
+#add_subdirectory(vendor/qoraal-http)
 
 pico_enable_stdio_usb(craftos-pico2 0)
 pico_enable_stdio_uart(craftos-pico2 1)
 pico_set_printf_implementation(craftos-pico2 compiler)
 
 target_link_libraries(craftos-pico2 PRIVATE
-    pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync
-    pico_cyw43_driver pico_cyw43_arch_lwip_sys_freertos pico_lwip pico_async_context_freertos
+    pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync pico_async_context_freertos
+    pico_cyw43_driver pico_cyw43_arch_lwip_sys_freertos pico_lwip pico_lwip_mbedtls pico_mbedtls
     hardware_pwm hardware_spi hardware_dma hardware_pio hardware_flash hardware_adc hardware_clocks hardware_timer
     st7789 rgbled pico_graphics
     FreeRTOS-Kernel FreeRTOS-Kernel-Heap4
     sparkfun_pico
-    tinyusb_host
+    tinyusb_host tinyusb_pico_pio_usb
     craftos-base
     cmsis_core
+    arduino-compat
+    pac-adafruit-dvi-hstx
+    pico_pio_usb
+    #qoraal qoraal-http
 )
 pico_add_extra_outputs(craftos-pico2)

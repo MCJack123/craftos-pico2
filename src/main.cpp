@@ -2,11 +2,14 @@
 #include <task.h>
 #include <pico/platform.h>
 #include <pico/aon_timer.h>
+#include <pico/stdio.h>
+#include <hardware/gpio.h>
 #include <hardware/exception.h>
 #include <sfe_pico_alloc.h>
 #include <craftos.h>
 #include "drivers/screen.hpp"
 #include "drivers/hid.hpp"
+#include "drivers/usb-pio.hpp"
 #include "modules/terminal.hpp"
 
 extern "C" void fs_init(void);
@@ -32,10 +35,14 @@ extern "C" {
 
 void app_main(void* arg) {
     vTaskCoreAffinitySet(xTaskGetIdleTaskHandleForCore(0), 1);
+    stdio_init_all();
+    gpio_set_function(8, GPIO_FUNC_UART);
+    gpio_set_function(9, GPIO_FUNC_UART);
     craftos_init(&F_func);
     fs_init();
     screen_init();
     terminal_init();
+    usb_pio_init();
     hid_init();
     peripheral_detect_init();
     timespec now;

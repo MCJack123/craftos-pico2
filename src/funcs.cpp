@@ -1,3 +1,4 @@
+#include <board/defs.h>
 #include <craftos.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 #include <semphr.h>
 #include "event.hpp"
 #include "modules/fs.h"
+#include <sfe_pico_alloc.h>
 
 typedef struct timer {
     int id;
@@ -25,7 +27,11 @@ static double F_timestamp() {
 }
 
 static unsigned long F_convertPixelValue(uint8_t index, uint8_t r, uint8_t g, uint8_t b) {
+#ifdef CRAFTOS_PICO2_SCREEN_ST7789
     return __builtin_bswap16(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3));
+#else
+    return (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3));
+#endif
 }
 
 static void timer(TimerHandle_t timer) {

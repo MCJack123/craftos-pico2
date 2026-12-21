@@ -4,11 +4,16 @@ A ComputerCraft emulator and operating system for Pi Pico 2, plus peripherals.
 ![image](images/computer.jpg)
 
 ## Hardware
+The [Adafruit Fruit Jam](https://www.adafruit.com/product/6200) board has all of the hardware together in a single package and is recommended for basic users - simply program it, plug in an HDMI monitor and USB keyboard and go. The Fruit Jam does not support external peripherals, but it comes with three built-in peripherals: drive (SD card slot), speaker (headphone out & on-board speaker), and modem/Wi-Fi (ESP32-C6 coprocessor).
+
+For advanced users, you may assemble your own solution based off a standalone RP2350-based board:
+
 ### Core
 - Any RP2350-based board with:
   - On-board PSRAM - 2 MB minimum, 8 MB recommended
   - At least 4 MB of flash - the OS is on a 2 MB partition, and any extra space is available for user storage
   - Pimoroni Pico Plus 2 (W/LiPo) recommended as the I/O is designed around this board.
+  - If you use a different board setup, add a header to the `src/board` folder with pin and peripheral assignments.
 - Pimoroni Pico Display 2.8", or any ST7789-based 320x240 LCD on the same pins
 - USB-C to USB-A adapter and keyboard
 - Chopped up USB cable or port to provide 5V power
@@ -40,7 +45,7 @@ The peripheral ID code in `Peripheral1Wire.X` is designed for PIC chips (current
 
 #### Monitor (ID 4)
 - Adafruit Qualia ESP32-S3
-- TL040HDS20(CT) display (720x720 3" RGB666 TTL display, optionally with capacitive touch)
+- TL040HDS20(CT) display (720x720 4" RGB666 TTL display, optionally with capacitive touch)
 - 3-pin JST PH connector required for non-USB power
 - External microcontroller not required
 

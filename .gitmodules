@@ -13,3 +13,16 @@
 [submodule "vendor/freertos-fat"]
 	path = vendor/freertos-fat
 	url = https://github.com/carlk3/FreeRTOS-FAT-CLI-for-RPi-Pico
+[submodule "vendor/qoraal-http"]
+	path = vendor/qoraal-http
+	url = https://github.com/navaro/qoraal-http
+[submodule "vendor/pico-arduino-compat"]
+	path = vendor/pico-arduino-compat
+	url = https://github.com/RayNieport/pico-arduino-compat
+	update = none
+[submodule "vendor/adafruit-dvi-hstx/adafruit-dvi-hstx"]
+	path = vendor/adafruit-dvi-hstx/adafruit-dvi-hstx
+	url = https://github.com/adafruit/Adafruit-DVI-HSTX
+[submodule "vendor/Pico-PIO-USB"]
+	path = vendor/Pico-PIO-USB
+	url = https://github.com/sekigon-gonnoc/Pico-PIO-USB

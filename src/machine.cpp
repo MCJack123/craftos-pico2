@@ -46,6 +46,9 @@ static void *l_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
         free(ptr);
     return NULL;
   }
+  if (osize == 0) {
+    return sfe_mem_malloc(nsize);
+  }
   else if ((ptr == NULL && forceLocalAlloc) || (ptr != NULL && ((ptrdiff_t)ptr & 0xFF000000) != 0x11000000))
     return realloc(ptr, nsize);
   else
@@ -140,6 +143,7 @@ void machine_main(void*) {
             screen_deinit();
             panic("shutdown");
         } else if (status == CRAFTOS_MACHINE_STATUS_ERROR) {
+            while (1);
             panic("error");
         }
     } while (status == CRAFTOS_MACHINE_STATUS_YIELD);
