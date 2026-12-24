@@ -133,23 +133,25 @@ static void peripheral_detect_task(void* unused) {
 
 #ifdef CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC
     {
-        peripherals[CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC]->open(false, &userp[false]);
-        event_t event;
-        event.type = EVENT_TYPE_PERIPHERAL;
-        event.peripheral.side = "left";
-        event_push(&event);
-        craftos_machine_peripheral_attach(machine, "left", peripherals[CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC]->types, peripherals[CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC]->funcs, userp[false]);
+        if (peripherals[CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC]->open(false, &userp[false]) == 0) {
+            event_t event;
+            event.type = EVENT_TYPE_PERIPHERAL;
+            event.peripheral.side = "left";
+            event_push(&event);
+            craftos_machine_peripheral_attach(machine, "left", peripherals[CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC]->types, peripherals[CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC]->funcs, userp[false]);
+        }
     }
 #endif
 
 #ifdef CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC
     {
-        peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->open(true, &userp[true]);
-        event_t event;
-        event.type = EVENT_TYPE_PERIPHERAL;
-        event.peripheral.side = "right";
-        event_push(&event);
-        craftos_machine_peripheral_attach(machine, "right", peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->types, peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->funcs, userp[true]);
+        if (peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->open(true, &userp[true]) == 0) {
+            event_t event;
+            event.type = EVENT_TYPE_PERIPHERAL;
+            event.peripheral.side = "right";
+            event_push(&event);
+            craftos_machine_peripheral_attach(machine, "right", peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->types, peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->funcs, userp[true]);
+        }
     }
 #endif
 

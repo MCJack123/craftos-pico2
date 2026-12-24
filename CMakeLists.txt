@@ -94,15 +94,73 @@ pico_generate_pio_header(craftos-pico2 ${CMAKE_CURRENT_LIST_DIR}/src/drivers/1wi
 
 include(common/pimoroni_i2c)
 include(common/pimoroni_bus)
-include(drivers/st7789/st7789)
 include(drivers/rgbled/rgbled)
-include(libraries/pico_graphics/pico_graphics)
 add_subdirectory(vendor/sparkfun-pico/sparkfun_pico)
 add_subdirectory(vendor/craftos-base)
-add_subdirectory(vendor/pico-arduino-compat/arduino-compat)
-add_subdirectory(vendor/adafruit-dvi-hstx)
-add_subdirectory(vendor/Pico-PIO-USB)
 #add_subdirectory(vendor/qoraal-http)
+
+if(PICO_BOARD MATCHES adafruit_fruit_jam)
+    message(STATUS "Building for Adafruit Fruit Jam")
+
+    set(MY_LIBRARIES arduino-compat pac-adafruit-dvi-hstx pico_pio_usb tinyusb_pico_pio_usb flasher)
+    add_subdirectory(vendor/pico-arduino-compat/arduino-compat)
+    add_subdirectory(vendor/adafruit-dvi-hstx)
+    add_subdirectory(vendor/Pico-PIO-USB)
+    set(PORT PI_PICO)
+    add_subdirectory(vendor/esp-serial-flasher)
+
+    if(NOT DEFINED ENV{IDF_PATH})
+        message(FATAL_ERROR "Fruit Jam requires ESP-IDF to build the modem firmware, set IDF_PATH to the path to ESP-IDF")
+    endif()
+
+    execute_process(COMMAND python "$ENV{IDF_PATH}/tools/idf_tools.py" export --format key-value OUTPUT_VARIABLE IDF_VARS)
+    string(REPLACE "$PATH" "$ENV{PATH}" IDF_VARS "${IDF_VARS}") # this adds a newline and idk why
+    string(REPLACE "\n" ";" IDF_VARS "${IDF_VARS}")
+    set(ENV_VARS "")
+    foreach(item IN LISTS IDF_VARS)
+        #message(STATUS ${item})
+        string(FIND "${item}" "=" eq_idx)
+        if(NOT eq_idx EQUAL -1)
+            string(SUBSTRING "${item}" 0 ${eq_idx} var_name)
+            math(EXPR val_start "${eq_idx} + 1")
+            string(SUBSTRING "${item}" ${val_start} -1 var_value)
+            list(APPEND ENV_VARS "${var_name}=set:${var_value}")
+        endif()
+    endforeach()
+
+    include(ExternalProject)
+    ExternalProject_Add(esp32-modem
+        SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/esp32-modem
+        INSTALL_COMMAND sh -c "printf '%08x\\0' `wc -c esp32-modem.bin | awk '{print \$1}'` && zlib-flate -compress < esp32-modem.bin" > ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem.bin.zlib
+        CMAKE_ARGS -DIDF_TARGET=esp32c6
+        CONFIGURE_ENVIRONMENT_MODIFICATION ${ENV_VARS}
+        BUILD_ENVIRONMENT_MODIFICATION ${ENV_VARS}
+        BUILD_ALWAYS ON)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem.c
+        COMMAND xxd -i -n esp32_modem_firmware ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem.bin.zlib | sed "s/^unsigned/const unsigned/" > ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem.c
+        DEPENDS esp32-modem ${CMAKE_CURRENT_LIST_DIR}/esp32-modem/main/main.c)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem_bootloader.c
+        COMMAND xxd -i -n esp32_modem_bootloader_firmware ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem-prefix/src/esp32-modem-build/bootloader/bootloader.bin | sed "s/^unsigned/const unsigned/" > ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem_bootloader.c
+        DEPENDS esp32-modem ${CMAKE_CURRENT_LIST_DIR}/esp32-modem/main/main.c)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem_partition-table.c
+        COMMAND xxd -i -n esp32_modem_partition_firmware ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem-prefix/src/esp32-modem-build/partition_table/partition-table.bin | sed "s/^unsigned/const unsigned/" > ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem_partition-table.c
+        DEPENDS esp32-modem ${CMAKE_CURRENT_LIST_DIR}/esp32-modem/main/main.c)
+    target_sources(craftos-pico2 PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem.c ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem_bootloader.c ${CMAKE_CURRENT_BINARY_DIR}/esp32-modem_partition-table.c)
+    target_include_directories(craftos-pico2 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/esp32-modem/main)
+
+elseif(PICO_BOARD MATCHES pimoroni_pico_plus_2)
+    message(STATUS "Building for Pimoroni Pico Plus 2")
+
+    set(MY_LIBRARIES st7789 pico_graphics)
+    include(drivers/st7789/st7789)
+    include(libraries/pico_graphics/pico_graphics)
+
+else()
+    message(FATAL_ERROR "Unsupported board: ${PICO_BOARD}")
+endif()
 
 pico_enable_stdio_usb(craftos-pico2 0)
 pico_enable_stdio_uart(craftos-pico2 1)
@@ -112,15 +170,13 @@ target_link_libraries(craftos-pico2 PRIVATE
     pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync pico_async_context_freertos
     pico_cyw43_driver pico_cyw43_arch_lwip_sys_freertos pico_lwip pico_lwip_mbedtls pico_mbedtls
     hardware_pwm hardware_spi hardware_dma hardware_pio hardware_flash hardware_adc hardware_clocks hardware_timer
-    st7789 rgbled pico_graphics
+    rgbled
     FreeRTOS-Kernel FreeRTOS-Kernel-Heap4
     sparkfun_pico
-    tinyusb_host tinyusb_pico_pio_usb
+    tinyusb_host
     craftos-base
     cmsis_core
-    arduino-compat
-    pac-adafruit-dvi-hstx
-    pico_pio_usb
+    ${MY_LIBRARIES}
     #qoraal qoraal-http
 )
 pico_add_extra_outputs(craftos-pico2)

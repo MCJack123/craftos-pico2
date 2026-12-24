@@ -26,3 +26,6 @@
 [submodule "vendor/Pico-PIO-USB"]
 	path = vendor/Pico-PIO-USB
 	url = https://github.com/sekigon-gonnoc/Pico-PIO-USB
+[submodule "vendor/esp-serial-flasher"]
+	path = vendor/esp-serial-flasher
+	url = https://github.com/espressif/esp-serial-flasher

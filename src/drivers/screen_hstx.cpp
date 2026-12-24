@@ -4,14 +4,14 @@
 #include <Adafruit_dvhstx.h>
 #include <hardware/vreg.h>
 
-DVHSTX16 display(ADAFRUIT_FRUIT_JAM_CFG, DVHSTX_RESOLUTION_320x240);
-uint16_t * framebuffer;
+static uint16_t _framebuffer[320 * 240];
+uint16_t * framebuffer = _framebuffer;
+DVHSTX16 display(ADAFRUIT_FRUIT_JAM_CFG, DVHSTX_RESOLUTION_320x240, false, framebuffer);
 uint32_t rgbLEDColor = 0x004000;
 
 int screen_init(void) {
     vreg_set_voltage(VREG_VOLTAGE_1_30); // bump voltage since HSTX OC's to 240 MHz
     display.begin();
-    framebuffer = display.getBuffer();
     return 0;
 }
 
@@ -20,7 +20,7 @@ void screen_update(void) {
 }
 
 void screen_deinit(void) {
-    display.end();
+    display.end(); // TODO: this will crash when it tries to deallocate the framebuffer
 }
 
 #endif

@@ -13,7 +13,7 @@
 #include <ff_sddisk.h>
 
 struct mount mounts[6];
-const void* FLASH_PARTITION = (const void*)0x10200000;
+const void* FLASH_PARTITION = (const void*)0x10400000;
 static bool psramActive = true;
 
 // hack - these are never executed
@@ -39,11 +39,11 @@ static void __not_in_flash_func(_flash_prog)(void* info) {
     struct flash_prog* prog = info;
     if (psramActive) {
         // flush XIP cache to PSRAM
-        for (volatile uint8_t* cache = (volatile uint8_t*)0x18000001; cache < (volatile uint8_t*)(0x18000001 + 2048 * 8); cache += 8)
+        for (volatile uint8_t* cache = (volatile uint8_t*)0x18000001; cache < (volatile uint8_t*)(0x18000001 + 4096 * 8); cache += 8)
             *cache = 0;
         psramActive = false;
     }
-    flash_range_program((prog->block + 512) * 4096 + prog->off, prog->buffer, prog->size);
+    flash_range_program((prog->block + 1024) * 4096 + prog->off, prog->buffer, prog->size);
 }
 
 static int flash_prog(const struct lfs_config *c, lfs_block_t block,
@@ -55,11 +55,11 @@ static int flash_prog(const struct lfs_config *c, lfs_block_t block,
 static void __not_in_flash_func(_flash_erase)(void* addr) {
     if (psramActive) {
         // flush XIP cache to PSRAM
-        for (volatile uint8_t* cache = (volatile uint8_t*)0x18000001; cache < (volatile uint8_t*)(0x18000001 + 2048 * 8); cache += 8)
+        for (volatile uint8_t* cache = (volatile uint8_t*)0x18000001; cache < (volatile uint8_t*)(0x18000001 + 4096 * 8); cache += 8)
             *cache = 0;
         psramActive = false;
     }
-    flash_range_erase((uint32_t)(addr + 512) * 4096, 1);
+    flash_range_erase((uint32_t)(addr + 1024) * 4096, 1);
 }
 
 static int flash_erase(const struct lfs_config *c, lfs_block_t block) {

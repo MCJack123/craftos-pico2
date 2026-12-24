@@ -29,7 +29,7 @@
 #pragma config WDTCWS = WDTCWS100
 #pragma config WDTCCS = LFINTOSC
 
-#define PERIPHERAL_ID 1
+#define PERIPHERAL_ID 3
 
 void main(void) {
     byte cmd;
@@ -38,7 +38,7 @@ void main(void) {
     OPTION_REG = 0xC2;
     ANSELA = 0;
     LATA = 0;
-    TRISA = 0x2F;
+    TRISA = 0x3F;
     
     for (;;) {
         do {
