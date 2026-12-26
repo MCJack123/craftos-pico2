@@ -9,6 +9,7 @@
 #include <esp32-modem.h>
 #include <FreeRTOS.h>
 #include <task.h>
+#include <semphr.h>
 #include <stdlib.h>
 #include <craftos.h>
 #include <esp_loader.h>
@@ -17,7 +18,10 @@
 #include <string.h>
 #include <pico/stdio.h>
 #include <pico/stdio_uart.h>
+#include <sfe_pico_alloc.h>
 #include "../drivers/screen.hpp"
+
+#define TABLE_END 0x20
 
 extern "C" {
     extern const unsigned char esp32_modem_firmware[];
@@ -43,8 +47,13 @@ static const char* const wifi_security_names[] = {
 };
 
 static uint8_t nextCmd = 0;
+static SemaphoreHandle_t spi_sem, event_sem;
+static TaskHandle_t event_task;
+static uint16_t open_channels[128] = {0};
+static uint8_t num_open_channels = 0;
 
 static size_t do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
+    xSemaphoreTake(spi_sem, portMAX_DELAY);
     uint8_t cmdbuf[6] = {cmd, nextCmd++, (out_sz) & 0xFF, (out_sz >> 8) & 0xFF, (out_sz >> 16) & 0xFF, (out_sz >> 24) & 0xFF};
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
     busy_wait_at_least_cycles(2400);
@@ -63,9 +72,15 @@ static size_t do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
     spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, cmdbuf, 6);
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
     /* TODO: check ID */
-    if (cmdbuf[0] != cmd) return (size_t)-1;
+    if (cmdbuf[0] != cmd) {
+        xSemaphoreGive(spi_sem);
+        return (size_t)-1;
+    }
     uint32_t in_sz = (cmdbuf[2]) | (cmdbuf[3] << 8) | (cmdbuf[4] << 16) | (cmdbuf[5] << 24);
-    if (in_sz >= 0x100000) return (size_t)-1;
+    if (in_sz >= 0x100000) {
+        xSemaphoreGive(spi_sem);
+        return (size_t)-1;
+    }
     if (in_sz) {
         uint8_t * dummy = NULL;
         if (in == NULL) in = &dummy;
@@ -77,31 +92,134 @@ static size_t do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
         gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
         if (in == &dummy) free(*in);
     }
+    xSemaphoreGive(spi_sem);
     return in_sz;
+}
+
+static void check_size(uint8_t** start, uint8_t** end, uint8_t** ptr, size_t cap) {
+    if (*ptr + cap >= *end) {
+        uint8_t* newptr = (uint8_t*)sfe_mem_realloc(*start, *end - *start + cap + 1024);
+        *end = newptr + (*end - *start + cap + 1024);
+        *ptr = newptr + (*ptr - *start);
+        *start = newptr;
+    }
+}
+
+static void encode_value(lua_State *L, uint8_t** start, uint8_t** end, uint8_t** ptr) {
+    int t = lua_type(L, -1);
+    *(*ptr)++ = t;
+    switch (t) {
+        case LUA_TBOOLEAN:
+            check_size(start, end, ptr, 2);
+            *(*ptr)++ = lua_toboolean(L, -1);
+            break;
+        case LUA_TNUMBER: {
+            check_size(start, end, ptr, 9);
+            union {
+                double d;
+                struct {
+                    uint32_t a;
+                    uint32_t b;
+                } i;
+            } num;
+            num.d = lua_tonumber(L, -1);
+            *(*ptr)++ = (num.i.a >> 0) & 0xFF;
+            *(*ptr)++ = (num.i.a >> 8) & 0xFF;
+            *(*ptr)++ = (num.i.a >> 16) & 0xFF;
+            *(*ptr)++ = (num.i.a >> 24) & 0xFF;
+            *(*ptr)++ = (num.i.b >> 0) & 0xFF;
+            *(*ptr)++ = (num.i.b >> 8) & 0xFF;
+            *(*ptr)++ = (num.i.b >> 16) & 0xFF;
+            *(*ptr)++ = (num.i.b >> 24) & 0xFF;
+            break;
+        } case LUA_TSTRING: {
+            size_t sz;
+            const char* str = lua_tolstring(L, -1, &sz);
+            check_size(start, end, ptr, sz + 5);
+            *(*ptr)++ = (sz >> 0) & 0xFF;
+            *(*ptr)++ = (sz >> 8) & 0xFF;
+            *(*ptr)++ = (sz >> 16) & 0xFF;
+            *(*ptr)++ = (sz >> 24) & 0xFF;
+            memcpy(*ptr, str, sz);
+            *ptr += sz;
+            break;
+        } case LUA_TTABLE:
+            lua_pushnil(L);
+            while (lua_next(L, -2)) {
+                lua_pushvalue(L, -2); // key
+                encode_value(L, start, end, ptr); // consume key
+                encode_value(L, start, end, ptr); // consume value
+            }
+            check_size(start, end, ptr, 1);
+            *(*ptr)++ = TABLE_END;
+            break;
+    }
+    lua_pop(L, 1);
 }
 
 static int modem_open(lua_State *L) {
     lua_remove(L, 1);
+    uint16_t channel = luaL_checkinteger(L, 1);
+    if (num_open_channels == 128) return luaL_error(L, "Too many open channels");
+    if (do_cmd(ESP32_MODEM_CMD_MODEM_OPEN, (uint8_t*)&channel, 2, NULL) == -1) 
+        return luaL_error(L, "Could not communicate with modem");
+    open_channels[num_open_channels++] = channel;
     return 0;
 }
 
 static int modem_isOpen(lua_State *L) {
     lua_remove(L, 1);
-    return 0;
+    uint16_t channel = luaL_checkinteger(L, 1);
+    for (int i = 0; i < num_open_channels; i++) {
+        if (open_channels[i] == channel) {
+            lua_pushboolean(L, true);
+            return 1;
+        }
+    }
+    lua_pushboolean(L, false);
+    return 1;
 }
 
 static int modem_close(lua_State *L) {
     lua_remove(L, 1);
+    uint16_t channel = luaL_checkinteger(L, 1);
+    if (do_cmd(ESP32_MODEM_CMD_MODEM_CLOSE, (uint8_t*)&channel, 2, NULL) == -1) 
+        return luaL_error(L, "Could not communicate with modem");
+    for (int i = 0; i < num_open_channels; i++) {
+        if (open_channels[i] == channel) {
+            for (int j = i + 1; j < num_open_channels; j++) open_channels[j-1] = open_channels[j];
+            num_open_channels--;
+            return 0;
+        }
+    }
     return 0;
 }
 
 static int modem_closeAll(lua_State *L) {
-
+    if (do_cmd(ESP32_MODEM_CMD_MODEM_CLOSE_ALL, NULL, 0, NULL) == -1) 
+        return luaL_error(L, "Could not communicate with modem");
+    num_open_channels = 0;
     return 0;
 }
 
 static int modem_transmit(lua_State *L) {
     lua_remove(L, 1);
+    uint16_t channel = luaL_checkinteger(L, 1);
+    uint16_t replyChannel = luaL_checkinteger(L, 2);
+    luaL_checkany(L, 3);
+    lua_settop(L, 3);
+    uint8_t* enc = (uint8_t*)sfe_mem_malloc(1024);
+    uint8_t* end = enc + 1024;
+    uint8_t* ptr = enc + sizeof(esp32_modem_cmd_request_modem_transmit);
+    encode_value(L, &enc, &end, &ptr);
+    end = ptr;
+    esp32_modem_cmd_request_modem_transmit * msg = (esp32_modem_cmd_request_modem_transmit *)enc;
+    msg->channel = channel;
+    msg->replyChannel = replyChannel;
+    msg->payload_size = end - enc - sizeof(esp32_modem_cmd_request_modem_transmit *);
+    if (do_cmd(ESP32_MODEM_CMD_MODEM_TRANSMIT, enc, end - enc, NULL) == -1) 
+        return luaL_error(L, "Could not communicate with modem");
+    sfe_mem_free(enc);
     return 0;
 }
 
@@ -138,7 +256,8 @@ static int wifi_status(lua_State *L) {
 }
 
 static int wifi_scan(lua_State *L) {
-    lua_pushboolean(L, false);
+    if (do_cmd(ESP32_MODEM_CMD_WIFI_SCAN, NULL, 0, NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
+    lua_pushboolean(L, true);
     return 1;
 }
 
@@ -196,7 +315,7 @@ static int write_firmware() {
         if (esp_loader_flash_finish(&loader, &flash_cfg) != ESP_LOADER_SUCCESS) goto err;
         progress_buf[2] = '5';
         craftos_terminal_write(machine->term, 48, machine->term->height-1, progress_buf, 3, 0xE1);
-        craftos_terminal_render(machine->term, framebuffer, FB_WIDTH * 2, 16, 1, 1);
+        craftos_terminal_render(machine->term, FB_PTR, FB_WIDTH * 2, 16, 1, 1);
 
         flash_cfg.offset = 0x8000;
         flash_cfg.image_size = esp32_modem_partition_firmware_len;
@@ -211,7 +330,7 @@ static int write_firmware() {
         progress_buf[1] = '1';
         progress_buf[2] = '0';
         craftos_terminal_write(machine->term, 48, machine->term->height-1, progress_buf, 3, 0xE1);
-        craftos_terminal_render(machine->term, framebuffer, FB_WIDTH * 2, 16, 1, 1);
+        craftos_terminal_render(machine->term, FB_PTR, FB_WIDTH * 2, 16, 1, 1);
 
         esp_loader_flash_deflate_cfg_t dfl_cfg = {
             .offset = 0x10000,
@@ -225,10 +344,10 @@ static int write_firmware() {
             size_t chunk = MIN(dfl_cfg.block_size, dfl_cfg.compressed_size - offset);
             if (esp_loader_flash_deflate_write(&loader, &dfl_cfg, (void *)(esp32_modem_firmware + 9 + offset), chunk) != ESP_LOADER_SUCCESS) goto err;
             offset += chunk;
-            if ((offset & ((dfl_cfg.block_size << 2) - 1)) == 0) {
+            if ((offset & ((dfl_cfg.block_size << 1) - 1)) == 0) {
                 snprintf(progress_buf, 4, "% 3d", offset * 90 / dfl_cfg.compressed_size + 10);
                 craftos_terminal_write(machine->term, 48, machine->term->height-1, progress_buf, 3, 0xE1);
-                craftos_terminal_render(machine->term, framebuffer, FB_WIDTH * 2, 16, 1, 1);
+                craftos_terminal_render(machine->term, FB_PTR, FB_WIDTH * 2, 16, 1, 1);
             }
         }
         esp_loader_error_t e = esp_loader_flash_deflate_finish(&loader, &dfl_cfg);
@@ -238,14 +357,14 @@ static int write_firmware() {
         progress_buf[1] = '0';
         progress_buf[2] = '0';
         craftos_terminal_write(machine->term, 48, machine->term->height-1, progress_buf, 3, 0xE1);
-        craftos_terminal_render(machine->term, framebuffer, FB_WIDTH * 2, 16, 1, 1);
+        craftos_terminal_render(machine->term, FB_PTR, FB_WIDTH * 2, 16, 1, 1);
 
         vTaskDelay(pdMS_TO_TICKS(2000));
         uint8_t * res;
         for (int i = 0; i < 10; i++) {
             size_t res_sz = do_cmd(ESP32_MODEM_CMD_GET_VERSION, NULL, 0, &res);
             if (res_sz == 2 && res[0] == ESP32_MODEM_VERSION_MAJOR && res[1] == ESP32_MODEM_VERSION_MINOR) break;
-            if (i == 9) goto err;
+            if (i == 9 || (res_sz == 2 && (res[0] != ESP32_MODEM_VERSION_MAJOR || res[1] != ESP32_MODEM_VERSION_MINOR))) goto err;
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
         
@@ -264,78 +383,122 @@ err:
 
 static void _modem_event_handler(void*) {
     uint8_t cmd[6] = {0};
-    gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
-    busy_wait_at_least_cycles(2400);
-    spi_write_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, cmd, 6);
-    gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
-    busy_wait_at_least_cycles(2400);
-    gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
-    busy_wait_at_least_cycles(2400);
-    spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, cmd, 6);
-    gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
-    if (cmd[0]) {
-        uint8_t * data = NULL;
-        uint32_t data_sz = cmd[2] | (cmd[3] << 8) | (cmd[3] << 16) | (cmd[3] << 24);
-        if (data_sz) {
-            data = (uint8_t*)malloc(data_sz);
-            busy_wait_at_least_cycles(2400);
-            gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
-            busy_wait_at_least_cycles(2400);
-            spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, data, data_sz);
-            gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
+    while (true) {
+        xSemaphoreTake(event_sem, portMAX_DELAY);
+        if (!machine) continue;
+        xSemaphoreTake(spi_sem, portMAX_DELAY);
+        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
+        busy_wait_at_least_cycles(2400);
+        spi_write_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, cmd, 6);
+        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
+        vTaskDelay(pdMS_TO_TICKS(50));
+        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
+        busy_wait_at_least_cycles(2400);
+        spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, cmd, 6);
+        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
+        if (cmd[0] >= 0x80 and cmd[0] < ESP32_MODEM_EVENT_MAX) {
+            uint8_t * data = NULL;
+            uint32_t data_sz = cmd[2] | (cmd[3] << 8) | (cmd[4] << 16) | (cmd[5] << 24);
+            if (data_sz && data_sz < 0x100000) {
+                data = (uint8_t*)malloc(data_sz);
+                busy_wait_at_least_cycles(2400);
+                gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
+                busy_wait_at_least_cycles(2400);
+                spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, data, data_sz);
+                gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
+            }
+            event_t ev;
+            switch (cmd[0]) {
+                case ESP32_MODEM_EVENT_WIFI_CONNECTED: ev.type = EVENT_TYPE_WIFI_CONNECT; break;
+                case ESP32_MODEM_EVENT_WIFI_DISCONNECTED: ev.type = EVENT_TYPE_WIFI_DISCONNECT; break;
+                case ESP32_MODEM_EVENT_WIFI_SCAN_RESULTS: {
+                    ev.type = EVENT_TYPE_WIFI_SCAN;
+                    ev.wifi.networkCount = data_sz / sizeof(esp32_modem_event_wifi_scan_result);
+                    ev.wifi.networks = (wifi_network_t*)data;
+                    data = NULL;
+                    break;
+                } case ESP32_MODEM_EVENT_MODEM_MESSAGE: {
+                    esp32_modem_event_modem_message * msg = (esp32_modem_event_modem_message*)data;
+                    ev.type = EVENT_TYPE_MODEM_MESSAGE;
+#if defined(CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC) && CRAFTOS_PICO2_PERIPHERAL_LEFT_STATIC == 3
+                    ev.modem.side = "left";
+#elif defined(CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC) && CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC == 3
+                    ev.modem.side = "right";
+#elif defined(CRAFTOS_PICO2_PERIPHERAL_TOP_STATIC) && CRAFTOS_PICO2_PERIPHERAL_TOP_STATIC == 3
+                    ev.modem.side = "top";
+#endif
+                    ev.modem.channel = msg->channel;
+                    ev.modem.replyChannel = msg->replyChannel;
+                    ev.modem.distance = msg->distance;
+                    ev.modem.payload_len = msg->payload_len;
+                    ev.modem.payload = msg->payload;
+                    ev.modem.free_buf = data;
+                    data = NULL;
+                    break;
+                }
+                default: ev.type = EVENT_TYPE_NONE; break;
+            }
+            event_push(&ev);
+            if (data != NULL) free(data);
         }
-        // TODO: event parsing
-        if (data != NULL) free(data);
+        gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true);
+        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
+        gpio_set_pulls(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true, false);
+        xSemaphoreGive(spi_sem);
     }
-    gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true);
-    gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
-    vTaskDelete(NULL);
 }
 
 static void modem_event_handler() {
     if (gpio_get_irq_event_mask(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ) & GPIO_IRQ_EDGE_RISE) {
+        BaseType_t woke = pdFALSE;
         gpio_acknowledge_irq(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, GPIO_IRQ_EDGE_RISE);
-        xTaskCreate(_modem_event_handler, "modem_evt", 2048, NULL, configMAX_PRIORITIES-1, NULL);
+        xSemaphoreGiveFromISR(event_sem, &woke);
+        portYIELD_FROM_ISR(woke);
     }
 }
 
-static int modem_open(bool right, void** userp_out) {
+static int _modem_open(bool right, void** userp_out) {
     gpio_set_function(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_SCK, GPIO_FUNC_SPI);
     gpio_set_function(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_MOSI, GPIO_FUNC_SPI);
     gpio_set_function(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_MISO, GPIO_FUNC_SPI);
-    gpio_set_function(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, GPIO_FUNC_SIO);
-    gpio_set_function(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, GPIO_FUNC_SIO);
-    gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
+    gpio_init(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS);
+    gpio_init(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ);
     gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
+    gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
     gpio_set_pulls(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true, false);
     gpio_add_raw_irq_handler(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, modem_event_handler);
-    gpio_set_irq_enabled(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, GPIO_IRQ_EDGE_RISE, true);
-    gpio_set_function(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_RST, GPIO_FUNC_SIO);
+    gpio_init(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_RST);
     gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_RST, true);
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_RST, false);
     spi_init(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 10000000);
     spi_set_format(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    spi_sem = xSemaphoreCreateMutex();
+    event_sem = xSemaphoreCreateBinary();
+    xTaskCreate(_modem_event_handler, "modem_evt", 2048, NULL, configMAX_PRIORITIES-1, &event_task);
+    gpio_set_irq_enabled(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, GPIO_IRQ_EDGE_RISE, true);
+    gpio_acknowledge_irq(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, GPIO_IRQ_EDGE_RISE);
+    irq_set_enabled(IO_IRQ_BANK0, true);
     vTaskDelay(pdMS_TO_TICKS(10));
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_RST, true);
     vTaskDelay(pdMS_TO_TICKS(2000));
-    return write_firmware(); // DEBUG
+    //return write_firmware(); // DEBUG
     uint8_t * res = NULL;
     for (int i = 0; i < 10; i++) {
         size_t res_sz = do_cmd(ESP32_MODEM_CMD_GET_VERSION, NULL, 0, &res);
         if (res_sz == 2 && res[0] == ESP32_MODEM_VERSION_MAJOR && res[1] == ESP32_MODEM_VERSION_MINOR) break;
         if (res != NULL) free(res);
-        if (i == 9) return write_firmware();
+        if (i == 9 || (res_sz == 2 && (res[0] != ESP32_MODEM_VERSION_MAJOR || res[1] != ESP32_MODEM_VERSION_MINOR))) return write_firmware();
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     if (res != NULL) free(res);
     return 0;
 }
 
-static void modem_close(void* userp) {
-
+static void _modem_close(void* userp) {
+    vTaskDelete(event_task);
 }
 
 static const luaL_Reg peripheral_methods[] = {
@@ -343,14 +506,20 @@ static const luaL_Reg peripheral_methods[] = {
     {"status", wifi_status},
     {"connect", wifi_connect},
     {"disconnect", wifi_disconnect},
+    {"open", modem_open},
+    {"isOpen", modem_isOpen},
+    {"close", modem_close},
+    {"closeAll", modem_closeAll},
+    {"transmit", modem_transmit},
+    {"isWireless", modem_isWireless},
     {NULL, NULL}
 };
 
 struct peripheral peripheral_modem = {
     {"modem", "wifi", NULL},
     peripheral_methods,
-    modem_open,
-    modem_close
+    _modem_open,
+    _modem_close
 };
 
 #endif

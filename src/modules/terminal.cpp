@@ -25,7 +25,7 @@ static void terminal_task(void*) {
         if (machine != NULL) {
             int blink = fmod(F_func.timestamp(), 1000.0) >= 500.0;
             changed = machine->term->changed || (machine->term->canBlink && blink != machine->term->blink);
-            craftos_terminal_render(machine->term, framebuffer, FB_WIDTH * 2, 16, 1, 1);
+            craftos_terminal_render(machine->term, FB_PTR, FB_WIDTH * 2, 16, 1, 1);
         }
         //rgbLEDColor = cursorOn ? 0x004000 : 0x004000;
         if (changed) screen_update();

@@ -1,6 +1,7 @@
 #ifndef EVENT_H
 #define EVENT_H
 #include <FreeRTOS.h>
+#include <craftos.h>
 
 typedef enum {
     EVENT_TYPE_NONE,
@@ -20,12 +21,14 @@ typedef enum {
     EVENT_TYPE_WIFI_SCAN,
     EVENT_TYPE_WIFI_CONNECT,
     EVENT_TYPE_WIFI_DISCONNECT,
+    EVENT_TYPE_MODEM_MESSAGE,
 } event_type_t;
 
 typedef struct {
     char ssid[33];
     uint8_t bars;
     uint8_t security;
+    uint8_t padding;
 } wifi_network_t;
 
 typedef union {
@@ -52,11 +55,22 @@ typedef union {
         uint16_t networkCount;
         wifi_network_t* networks;
     } wifi;
+    struct {
+        uint32_t type;
+        const char * side;
+        uint16_t channel;
+        uint16_t replyChannel;
+        float distance;
+        uint32_t payload_len;
+        uint8_t * payload;
+        void * free_buf;
+    } modem;
 } event_t;
 
 extern void event_push(const event_t* event);
 extern BaseType_t event_push_isr(const event_t* event);
 extern void event_wait(event_t* event);
 extern void event_flush(void);
+extern void event_pull(craftos_machine_t machine);
 
 #endif

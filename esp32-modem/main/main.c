@@ -20,9 +20,10 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <esp_log.h>
+#include <esp_event.h>
 #include "esp32-modem.h"
-#include "esp_event.h"
 #include "wifi.h"
+#include "modem.h"
 
 #define TX_FLAG_TYPE_MASK 0x03
 #define TX_FLAG_TYPE_MSG 0x01
@@ -83,7 +84,7 @@ void queue_event(uint8_t * buf) {
     esp_event_post(ESP32_MODEM_EVENT, 0, &buf, 4, portMAX_DELAY);
 }
 
-/* buf must be malloc'd with two padding bytes after header */
+/* buf must be heap_caps_malloc'd with DMA and two padding bytes after header */
 static void send_message(uint8_t * buf) {
     uint32_t payload_len = buf[2] | (buf[3] << 8) | (buf[4] << 16) | (buf[5] << 24);
     spi_slave_transaction_t * a = alloc_txbuf(payload_len == 0 ? TX_FLAG_FREE_TX : 0);
@@ -123,12 +124,17 @@ static void queue_param_tx(uint8_t* rx_buf) {
 }
 
 static void on_event_post(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
+    ESP_LOGV(TAG, "Taking semaphore for event");
     xSemaphoreTake(spi_sem, portMAX_DELAY);
+    ESP_LOGV(TAG, "Queueing event transaction");
     send_message(*(uint8_t**)event_data);
     xSemaphoreGive(spi_sem);
-    gpio_set_direction(18, GPIO_MODE_INPUT); // pull-up already set
+    ESP_LOGV(TAG, "Waiting for IRQ accept");
+    gpio_set_level(18, 1);
+    vTaskDelay(pdMS_TO_TICKS(10));
     while (gpio_get_level(18)) vTaskDelay(1);
-    gpio_set_direction(18, GPIO_MODE_OUTPUT); // already low
+    ESP_LOGV(TAG, "IRQ done");
+    gpio_set_level(18, 0);
 }
 
 IRAM_ATTR static void transaction_cb(spi_slave_transaction_t *tx) {
@@ -166,22 +172,33 @@ static void on_transaction(void *arg, esp_event_base_t event_base, int32_t event
                 wifi_status((wifi_status_t*)(buf + 8));
                 send_message(buf);
                 break;
-            } case ESP32_MODEM_CMD_WIFI_SCAN: {
+            } case ESP32_MODEM_CMD_WIFI_SCAN:
                 esp_wifi_scan_start(NULL, false);
                 send_empty_response(ESP32_MODEM_CMD_WIFI_SCAN, ((uint8_t*)tx->rx_buffer)[1]);
                 break;
-            } case ESP32_MODEM_CMD_WIFI_CONNECT: {
-                queue_param_tx(tx->rx_buffer);
-                data = true;
-                break;
-            } case ESP32_MODEM_CMD_WIFI_DISCONNECT: {
+            case ESP32_MODEM_CMD_WIFI_DISCONNECT:
                 wifi_disconnect();
                 send_empty_response(ESP32_MODEM_CMD_WIFI_DISCONNECT, ((uint8_t*)tx->rx_buffer)[1]);
                 break;
-            } default: {
+            case ESP32_MODEM_CMD_MODEM_CLOSE_ALL:
+                modem_closeAll();
+                send_empty_response(ESP32_MODEM_CMD_MODEM_CLOSE_ALL, ((uint8_t*)tx->rx_buffer)[1]);
+                break;
+            case ESP32_MODEM_CMD_WIFI_CONNECT:
+            case ESP32_MODEM_CMD_MODEM_OPEN:
+            case ESP32_MODEM_CMD_MODEM_CLOSE:
+            case ESP32_MODEM_CMD_MODEM_TRANSMIT:
+            case ESP32_MODEM_CMD_HTTP_REQUEST:
+            case ESP32_MODEM_CMD_WEBSOCKET_OPEN:
+            case ESP32_MODEM_CMD_WEBSOCKET_SEND:
+            case ESP32_MODEM_CMD_WEBSOCKET_GET_HEADERS:
+            case ESP32_MODEM_CMD_WEBSOCKET_CLOSE:
+                queue_param_tx(tx->rx_buffer);
+                data = true;
+                break;
+            default:
                 ESP_LOGW(TAG, "Unknown message type %d, skipping", (int)((uint8_t*)tx->rx_buffer)[0]);
                 break;
-            }
         }
         if (!data) spi_slave_queue_trans(SPI2_HOST, &msg_transaction, portMAX_DELAY);
     } else if (type == TX_FLAG_TYPE_DATA) {
@@ -191,11 +208,23 @@ static void on_transaction(void *arg, esp_event_base_t event_base, int32_t event
                 send_empty_response(ESP32_MODEM_CMD_WIFI_CONNECT, ((uintptr_t)tx->user >> 16) & 0xFF);
                 wifi_connect(req->ssid, req->password, req->username);
                 break;
+            } case ESP32_MODEM_CMD_MODEM_OPEN:
+              case ESP32_MODEM_CMD_MODEM_CLOSE: {
+                struct esp32_modem_cmd_request_modem_open_close * req = (struct esp32_modem_cmd_request_modem_open_close *)tx->rx_buffer;
+                send_empty_response(((uintptr_t)tx->user >> 8) & 0xFF, ((uintptr_t)tx->user >> 16) & 0xFF);
+                ((((uintptr_t)tx->user >> 8) & 0xFF) == ESP32_MODEM_CMD_MODEM_OPEN ? modem_open : modem_close)(req->channel);
+                break;
+            } case ESP32_MODEM_CMD_MODEM_TRANSMIT: {
+                struct esp32_modem_cmd_request_modem_transmit * req = (struct esp32_modem_cmd_request_modem_transmit *)tx->rx_buffer;
+                send_empty_response(ESP32_MODEM_CMD_MODEM_TRANSMIT, ((uintptr_t)tx->user >> 16) & 0xFF);
+                modem_transmit(req->channel, req->replyChannel, req->payload, req->payload_size);
+                break;
             }
+            default:
+                ESP_LOGW(TAG, "Unimplemented message type %d, skipping", (int)((uint8_t*)tx->rx_buffer)[0]);
+                break;
         }
         spi_slave_queue_trans(SPI2_HOST, &msg_transaction, portMAX_DELAY);
-    } else if (type == TX_FLAG_TYPE_OUT) {
-
     }
     if ((uintptr_t)tx->user & TX_FLAG_ALLOC) txbuf_used &= ~(1 << (((uintptr_t)tx->user >> 5) & 7));
     if ((uintptr_t)tx->user & TX_FLAG_FREE_TX) heap_caps_free((uint8_t*)tx->tx_buffer - (type == TX_FLAG_TYPE_OUT ? 8 : 0));
@@ -222,9 +251,10 @@ void app_main(void) {
     spi_sem = xSemaphoreCreateBinary();
     CHECK_CALLP(spi_slave_initialize(SPI2_HOST, &spiconf, &slaveconf, SPI_DMA_CH_AUTO), "Failed to initialize SPI slave");
     CHECK_CALLP(spi_slave_queue_trans(SPI2_HOST, &msg_transaction, portMAX_DELAY), "Failed to queue initial transaction");
-    gpio_set_direction(18, GPIO_MODE_OUTPUT);
+    gpio_reset_pin(18);
+    gpio_set_pull_mode(18, GPIO_PULLUP_ONLY);
+    gpio_set_direction(18, GPIO_MODE_INPUT_OUTPUT_OD);
     gpio_set_level(18, 0);
-    gpio_set_pull_mode(18, GPIO_PULLUP_ENABLE);
     CHECK_CALLP(esp_event_loop_create_default(), "Failed to create event loop");
     CHECK_CALLP(esp_event_handler_register(ESP32_MODEM_EVENT, 0, on_event_post, NULL), "Failed to register event handler");
     CHECK_CALLP(esp_event_handler_register(ESP32_MODEM_EVENT, 1, on_transaction, NULL), "Failed to register event handler");

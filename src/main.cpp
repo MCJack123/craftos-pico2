@@ -33,6 +33,20 @@ extern "C" {
     }
 }
 
+void vPrintDetailedHeapStats(void) {
+    HeapStats_t xHeapStats;
+    vPortGetHeapStats(&xHeapStats);
+
+    printf("Available Heap: %u bytes\n", (unsigned int)xHeapStats.xAvailableHeapSpaceInBytes);
+    printf("Largest Free Block: %u bytes\n", (unsigned int)xHeapStats.xSizeOfLargestFreeBlockInBytes);
+    printf("Smallest Free Block: %u bytes\n", (unsigned int)xHeapStats.xSizeOfSmallestFreeBlockInBytes);
+    printf("Free Blocks Count: %u\n", (unsigned int)xHeapStats.xNumberOfFreeBlocks);
+    printf("Min Ever Free: %u bytes\n", (unsigned int)xHeapStats.xMinimumEverFreeBytesRemaining);
+    printf("Total Allocations: %u | Total Frees: %u\n",
+           (unsigned int)xHeapStats.xNumberOfSuccessfulAllocations,
+           (unsigned int)xHeapStats.xNumberOfSuccessfulFrees);
+}
+
 void app_main(void* arg) {
     vTaskCoreAffinitySet(xTaskGetIdleTaskHandleForCore(0), 1);
     stdio_init_all();
@@ -45,6 +59,7 @@ void app_main(void* arg) {
     usb_pio_init();
     hid_init();
     peripheral_detect_init();
+    vPrintDetailedHeapStats();
     timespec now;
     now.tv_nsec = 0;
     now.tv_sec = 1790812800; // 2026-10-01T00:00:00Z

@@ -77,7 +77,27 @@ static void on_sta_got_ip(void *arg, esp_event_base_t event_base,
 static void on_scan_complete(void *arg, esp_event_base_t event_base,
                       int32_t event_id, void *event_data)
 {
-
+    uint16_t len_out;
+    esp_err_t err;
+    esp_wifi_scan_get_ap_num(&len_out);
+    wifi_ap_record_t* records = heap_caps_malloc(len_out * sizeof(wifi_ap_record_t), MALLOC_CAP_8BIT);
+    if ((err = esp_wifi_scan_get_ap_records(&len_out, records)) != ESP_OK) {
+        ESP_LOGE(TAG, "Could not scan Wi-Fi networks: %s (%d)", esp_err_to_name(err), err);
+        heap_caps_free(records);
+        return;
+    }
+    uint8_t* _buf = heap_caps_malloc(len_out * sizeof(wifi_network_t) + 8, MALLOC_CAP_DMA);
+    _buf[0] = ESP32_MODEM_EVENT_WIFI_SCAN_RESULTS;
+    *(uint32_t*)(_buf + 2) = len_out * sizeof(wifi_network_t);
+    wifi_network_t* buf = (wifi_network_t*)(_buf + 8);
+    for (uint16_t i = 0; i < len_out; i++) {
+        strcpy(buf[i].ssid, (char*)records[i].ssid);
+        buf[i].bars = (records[i].rssi + 90) / 10;
+        if (buf[i].bars > 4) buf[i].bars = 4;
+        buf[i].security = records[i].authmode;
+    }
+    heap_caps_free(records);
+    queue_event(_buf);
 }
 
 esp_err_t wifi_init(void) {
@@ -96,7 +116,7 @@ esp_err_t wifi_init(void) {
     CHECK_CALLE(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &on_wifi_disconnect, NULL), "Could not set event handler");
     CHECK_CALLE(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_sta_got_ip, NULL), "Could not set event handler");
     CHECK_CALLE(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &on_wifi_connect, netif), "Could not set event handler");
-    CHECK_CALLE(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, &on_wifi_connect, netif), "Could not set event handler");
+    CHECK_CALLE(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, &on_scan_complete, NULL), "Could not set event handler");
     esp_wifi_connect();
     esp_register_shutdown_handler(wifi_deinit);
     return ESP_OK;

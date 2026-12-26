@@ -20,21 +20,6 @@ extern "C" {
     craftos_machine_t machine = NULL;
 }
 
-static const char* eventNames[] = {
-    "",
-    "key",
-    "key_up",
-    "char",
-    "timer",
-    "alarm",
-    "disk",
-    "disk_eject",
-    "paste",
-    "redstone",
-    "speaker_audio_empty",
-    "terminate",
-};
-
 static bool forceLocalAlloc = false;
 
 static void *l_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
@@ -54,25 +39,6 @@ static void *l_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
   else
     return sfe_mem_realloc(ptr, nsize);
 }
-
-static const char * wifi_security_names[] = {
-    "Open",
-    "WEP",
-    "WPA (Personal)",
-    "WPA (Personal)",
-    "WPA2 (Personal)",
-    "WPA2 (Personal)",
-    "WPA/WPA2 (Personal)",
-    "WPA/WPA2 (Personal)",
-    "WPA3 (Personal)",
-    "WPA3 (Personal)",
-    "Unsupported",
-    "Unsupported",
-    "WPA2/WPA3 (Personal)",
-    "WPA2/WPA3 (Personal)",
-    "Unsupported",
-    "Unsupported",
-};
 
 void machine_main(void*) {
     if (!sfe_pico_alloc_init()) forceLocalAlloc = true;
@@ -95,46 +61,7 @@ void machine_main(void*) {
     do {
         status = craftos_machine_run(machine);
         if (status == CRAFTOS_MACHINE_STATUS_YIELD) {
-            event_t ev;
-            event_wait(&ev);
-            switch (ev.type) {
-                case EVENT_TYPE_KEY: craftos_event_key(machine, ev.key.keycode, ev.key.repeat); break;
-                case EVENT_TYPE_KEY_UP: craftos_event_key_up(machine, ev.key.keycode); break;
-                case EVENT_TYPE_CHAR: craftos_event_char(machine, ev.character.c); break;
-                case EVENT_TYPE_TIMER: craftos_event_timer(machine, ev.timer.timerID);
-                case EVENT_TYPE_DISK: craftos_machine_queue_event(machine, "disk", "z", ev.peripheral.side); break;
-                case EVENT_TYPE_DISK_EJECT: craftos_machine_queue_event(machine, "disk_eject", "z", ev.peripheral.side); break;
-                case EVENT_TYPE_SPEAKER_AUDIO_EMPTY: craftos_machine_queue_event(machine, "speaker_audio_empty", "z", ev.peripheral.side); break;
-                case EVENT_TYPE_PERIPHERAL: craftos_machine_queue_event(machine, "peripheral", "z", ev.peripheral.side); break;
-                case EVENT_TYPE_PERIPHERAL_DETACH: craftos_machine_queue_event(machine, "peripheral_detach", "z", ev.peripheral.side); break;
-                case EVENT_TYPE_WIFI_CONNECT: craftos_machine_queue_event(machine, "wifi_connected", ""); break;
-                case EVENT_TYPE_WIFI_DISCONNECT: craftos_machine_queue_event(machine, "wifi_disconnected", ""); break;
-                case EVENT_TYPE_WIFI_SCAN: {
-                    lua_State *event = lua_newthread(machine->L);
-                    if (ev.wifi.networks == NULL) lua_pushnil(event);
-                    else {
-                        lua_createtable(event, 0, ev.wifi.networkCount);
-                        for (int i = 0; i < ev.wifi.networkCount; i++) {
-                            lua_getfield(event, -1, ev.wifi.networks[i].ssid);
-                            if (lua_isnil(event, -1)) {
-                                lua_pop(event, 1);
-                                lua_createtable(event, 0, 2);
-                                lua_pushstring(event, wifi_security_names[ev.wifi.networks[i].security]);
-                                lua_setfield(event, -2, "security");
-                                lua_pushinteger(event, ev.wifi.networks[i].bars);
-                                lua_setfield(event, -2, "bars");
-                                lua_setfield(event, -2, ev.wifi.networks[i].ssid);
-                            } else {
-                                // I believe it is sorted by strength already, so it should be fine?
-                                lua_pop(event, 1);
-                            }
-                        }
-                    }
-                    craftos_machine_queue_event(machine, "wifi_scan", "v", event);
-                    lua_pop(machine->L, 1);
-                    break;
-                }
-            }
+            event_pull(machine);
         } else if (status == CRAFTOS_MACHINE_STATUS_RESTART) {
             screen_deinit();
             rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_NORMAL, 0, 0, 0);

@@ -6,7 +6,8 @@
 typedef struct {
     char ssid[33];
     uint8_t bars;
-    wifi_auth_mode_t security;
+    uint8_t security;
+    uint8_t padding;
 } wifi_network_t;
 
 typedef struct {
