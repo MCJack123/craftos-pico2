@@ -18,6 +18,7 @@
 #include <string.h>
 #include <pico/stdio.h>
 #include <pico/stdio_uart.h>
+#include <pico/aon_timer.h>
 #include <sfe_pico_alloc.h>
 #include "../drivers/screen.hpp"
 
@@ -32,6 +33,7 @@ extern "C" {
     extern const unsigned int esp32_modem_partition_firmware_len;
 }
 extern craftos_machine_t machine;
+extern TaskHandle_t mainTask;
 
 static const char* const wifi_security_names[] = {
     "Open",
@@ -52,9 +54,12 @@ static TaskHandle_t event_task;
 static uint16_t open_channels[128] = {0};
 static uint8_t num_open_channels = 0;
 
-static size_t do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
+extern const char * esp32c6_get_url(uint32_t id);
+
+static size_t esp32c6_do_cmd2(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in, uint8_t * cmd_out) {
     xSemaphoreTake(spi_sem, portMAX_DELAY);
-    uint8_t cmdbuf[6] = {cmd, nextCmd++, (out_sz) & 0xFF, (out_sz >> 8) & 0xFF, (out_sz >> 16) & 0xFF, (out_sz >> 24) & 0xFF};
+    uint8_t msgid = nextCmd++;
+    uint8_t cmdbuf[6] = {cmd, msgid, (out_sz) & 0xFF, (out_sz >> 8) & 0xFF, (out_sz >> 16) & 0xFF, (out_sz >> 24) & 0xFF};
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
     busy_wait_at_least_cycles(2400);
     spi_write_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, cmdbuf, 6);
@@ -71,11 +76,11 @@ static size_t do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
     busy_wait_at_least_cycles(2400);
     spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, cmdbuf, 6);
     gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
-    /* TODO: check ID */
-    if (cmdbuf[0] != cmd) {
+    if (cmdbuf[1] != msgid || (cmd != ESP32_MODEM_CMD_GET_EVENT && cmdbuf[0] != cmd)) {
         xSemaphoreGive(spi_sem);
         return (size_t)-1;
     }
+    if (cmd_out) *cmd_out = cmdbuf[0];
     uint32_t in_sz = (cmdbuf[2]) | (cmdbuf[3] << 8) | (cmdbuf[4] << 16) | (cmdbuf[5] << 24);
     if (in_sz >= 0x100000) {
         xSemaphoreGive(spi_sem);
@@ -93,7 +98,12 @@ static size_t do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
         if (in == &dummy) free(*in);
     }
     xSemaphoreGive(spi_sem);
+    vTaskDelay(pdMS_TO_TICKS(50));
     return in_sz;
+}
+
+size_t esp32c6_do_cmd(uint8_t cmd, uint8_t * out, size_t out_sz, uint8_t ** in) {
+    return esp32c6_do_cmd2(cmd, out, out_sz, in, NULL);
 }
 
 static void check_size(uint8_t** start, uint8_t** end, uint8_t** ptr, size_t cap) {
@@ -161,7 +171,7 @@ static int modem_open(lua_State *L) {
     lua_remove(L, 1);
     uint16_t channel = luaL_checkinteger(L, 1);
     if (num_open_channels == 128) return luaL_error(L, "Too many open channels");
-    if (do_cmd(ESP32_MODEM_CMD_MODEM_OPEN, (uint8_t*)&channel, 2, NULL) == -1) 
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_MODEM_OPEN, (uint8_t*)&channel, 2, NULL) == -1) 
         return luaL_error(L, "Could not communicate with modem");
     open_channels[num_open_channels++] = channel;
     return 0;
@@ -183,7 +193,7 @@ static int modem_isOpen(lua_State *L) {
 static int modem_close(lua_State *L) {
     lua_remove(L, 1);
     uint16_t channel = luaL_checkinteger(L, 1);
-    if (do_cmd(ESP32_MODEM_CMD_MODEM_CLOSE, (uint8_t*)&channel, 2, NULL) == -1) 
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_MODEM_CLOSE, (uint8_t*)&channel, 2, NULL) == -1) 
         return luaL_error(L, "Could not communicate with modem");
     for (int i = 0; i < num_open_channels; i++) {
         if (open_channels[i] == channel) {
@@ -196,7 +206,7 @@ static int modem_close(lua_State *L) {
 }
 
 static int modem_closeAll(lua_State *L) {
-    if (do_cmd(ESP32_MODEM_CMD_MODEM_CLOSE_ALL, NULL, 0, NULL) == -1) 
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_MODEM_CLOSE_ALL, NULL, 0, NULL) == -1) 
         return luaL_error(L, "Could not communicate with modem");
     num_open_channels = 0;
     return 0;
@@ -217,7 +227,7 @@ static int modem_transmit(lua_State *L) {
     msg->channel = channel;
     msg->replyChannel = replyChannel;
     msg->payload_size = end - enc - sizeof(esp32_modem_cmd_request_modem_transmit *);
-    if (do_cmd(ESP32_MODEM_CMD_MODEM_TRANSMIT, enc, end - enc, NULL) == -1) 
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_MODEM_TRANSMIT, enc, end - enc, NULL) == -1) 
         return luaL_error(L, "Could not communicate with modem");
     sfe_mem_free(enc);
     return 0;
@@ -230,7 +240,7 @@ static int modem_isWireless(lua_State *L) {
 
 static int wifi_status(lua_State *L) {
     esp32_modem_cmd_response_status * status = NULL;
-    size_t status_sz = do_cmd(ESP32_MODEM_CMD_STATUS, NULL, 0, (uint8_t**)&status);
+    size_t status_sz = esp32c6_do_cmd(ESP32_MODEM_CMD_STATUS, NULL, 0, (uint8_t**)&status);
     if (status_sz != sizeof(esp32_modem_cmd_response_status)) {
         if (status != NULL) free(status);
         return luaL_error(L, "Could not communicate with modem");
@@ -256,7 +266,7 @@ static int wifi_status(lua_State *L) {
 }
 
 static int wifi_scan(lua_State *L) {
-    if (do_cmd(ESP32_MODEM_CMD_WIFI_SCAN, NULL, 0, NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_WIFI_SCAN, NULL, 0, NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
     lua_pushboolean(L, true);
     return 1;
 }
@@ -267,13 +277,13 @@ static int wifi_connect(lua_State *L) {
     strncpy(req.ssid, luaL_checkstring(L, 1), 33);
     strncpy(req.password, luaL_optstring(L, 2, ""), 33);
     strncpy(req.username, luaL_optstring(L, 3, ""), 33);
-    if (do_cmd(ESP32_MODEM_CMD_WIFI_CONNECT, (uint8_t*)&req, sizeof(req), NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_WIFI_CONNECT, (uint8_t*)&req, sizeof(req), NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
     lua_pushboolean(L, true);
     return 1;
 }
 
 static int wifi_disconnect(lua_State *L) {
-    if (do_cmd(ESP32_MODEM_CMD_WIFI_DISCONNECT, NULL, 0, NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
+    if (esp32c6_do_cmd(ESP32_MODEM_CMD_WIFI_DISCONNECT, NULL, 0, NULL) == (size_t)-1) return luaL_error(L, "Could not communicate with modem");
     lua_pushboolean(L, true);
     return 1;
 }
@@ -294,6 +304,7 @@ static int write_firmware() {
             .boot_pin_num = CRAFTOS_PICO2_MODEM_ESP32C6_PIN_BOOT,
             .dont_initialize_peripheral = false
         };
+        vTaskSuspend(mainTask);
         esp_loader_t loader;
         if (esp_loader_init_serial(&loader, &port.port) != ESP_LOADER_SUCCESS) goto err;
         esp_loader_connect_args_t connect_args = ESP_LOADER_CONNECT_DEFAULT();
@@ -359,14 +370,30 @@ static int write_firmware() {
         craftos_terminal_write(machine->term, 48, machine->term->height-1, progress_buf, 3, 0xE1);
         craftos_terminal_render(machine->term, FB_PTR, FB_WIDTH * 2, 16, 1, 1);
 
+        vTaskResume(mainTask);
         vTaskDelay(pdMS_TO_TICKS(2000));
-        uint8_t * res;
+        uint8_t * res = NULL;
         for (int i = 0; i < 10; i++) {
-            size_t res_sz = do_cmd(ESP32_MODEM_CMD_GET_VERSION, NULL, 0, &res);
+            res = NULL;
+            size_t res_sz = esp32c6_do_cmd(ESP32_MODEM_CMD_GET_VERSION, NULL, 0, &res);
             if (res_sz == 2 && res[0] == ESP32_MODEM_VERSION_MAJOR && res[1] == ESP32_MODEM_VERSION_MINOR) break;
-            if (i == 9 || (res_sz == 2 && (res[0] != ESP32_MODEM_VERSION_MAJOR || res[1] != ESP32_MODEM_VERSION_MINOR))) goto err;
+            if (i == 9 || (res_sz == 2 && (res[0] != ESP32_MODEM_VERSION_MAJOR || res[1] != ESP32_MODEM_VERSION_MINOR))) {
+                if (res) free(res);
+                goto err;
+            }
+            if (res) free(res);
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
+
+        if (res) free(res);
+        res = NULL;
+        size_t res_sz = esp32c6_do_cmd(ESP32_MODEM_CMD_GET_TIME, NULL, 0, &res);
+        if (res_sz == 8) {
+            timespec ts = {.tv_sec = *(int64_t*)res, .tv_nsec = 0};
+            aon_timer_set_time(&ts);
+            settimeofday((timeval*)&ts, NULL);
+        }
+        if (res) free(res);
         
         stdio_init_all();
         craftos_terminal_write_literal(machine->term, 0, machine->term->height-1, "                                                     ", 0xF0);
@@ -382,33 +409,20 @@ err:
 }
 
 static void _modem_event_handler(void*) {
-    uint8_t cmd[6] = {0};
     while (true) {
+        gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
+        vTaskDelay(pdMS_TO_TICKS(100));
         xSemaphoreTake(event_sem, portMAX_DELAY);
+        gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true);
+        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
         if (!machine) continue;
-        xSemaphoreTake(spi_sem, portMAX_DELAY);
-        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
-        busy_wait_at_least_cycles(2400);
-        spi_write_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, cmd, 6);
-        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
-        vTaskDelay(pdMS_TO_TICKS(50));
-        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
-        busy_wait_at_least_cycles(2400);
-        spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, cmd, 6);
-        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
-        if (cmd[0] >= 0x80 and cmd[0] < ESP32_MODEM_EVENT_MAX) {
-            uint8_t * data = NULL;
-            uint32_t data_sz = cmd[2] | (cmd[3] << 8) | (cmd[4] << 16) | (cmd[5] << 24);
-            if (data_sz && data_sz < 0x100000) {
-                data = (uint8_t*)malloc(data_sz);
-                busy_wait_at_least_cycles(2400);
-                gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, false);
-                busy_wait_at_least_cycles(2400);
-                spi_read_blocking(CRAFTOS_PICO2_MODEM_ESP32C6_SPI, 0, data, data_sz);
-                gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_CS, true);
-            }
+        uint8_t * data = NULL;
+        uint8_t cmd = 0;
+        size_t data_sz = esp32c6_do_cmd2(ESP32_MODEM_CMD_GET_EVENT, NULL, 0, &data, &cmd);
+        if (data_sz == (size_t)-1) continue;
+        if (cmd >= 0x80 and cmd < ESP32_MODEM_EVENT_MAX) {
             event_t ev;
-            switch (cmd[0]) {
+            switch (cmd) {
                 case ESP32_MODEM_EVENT_WIFI_CONNECTED: ev.type = EVENT_TYPE_WIFI_CONNECT; break;
                 case ESP32_MODEM_EVENT_WIFI_DISCONNECTED: ev.type = EVENT_TYPE_WIFI_DISCONNECT; break;
                 case ESP32_MODEM_EVENT_WIFI_SCAN_RESULTS: {
@@ -435,18 +449,64 @@ static void _modem_event_handler(void*) {
                     ev.modem.free_buf = data;
                     data = NULL;
                     break;
+                } case ESP32_MODEM_EVENT_HTTP_RESPONSE: {
+                    esp32_modem_event_http_response * msg = (esp32_modem_event_http_response*)data;
+                    ev.type = EVENT_TYPE_HTTP_SUCCESS;
+                    ev.http.url = esp32c6_get_url(msg->request_id);
+                    ev.http.handle = (void*)msg->request_id;
+                    break;
+                } case ESP32_MODEM_EVENT_HTTP_FAILURE: {
+                    esp32_modem_event_http_websocket_failure * msg = (esp32_modem_event_http_websocket_failure*)data;
+                    ev.type = EVENT_TYPE_HTTP_FAILURE;
+                    ev.http.url = esp32c6_get_url(msg->request_id);
+                    ev.http.err = msg->error;
+                    data = NULL;
+                    // TODO: clear URL after queueing event, will leak for now
+                    break;
+                } case ESP32_MODEM_EVENT_WEBSOCKET_CONNECTED: {
+                    esp32_modem_event_websocket_connected * msg = (esp32_modem_event_websocket_connected*)data;
+                    ev.type = EVENT_TYPE_WEBSOCKET_SUCCESS;
+                    ev.ws.url = esp32c6_get_url(msg->socket_id);
+                    ev.ws.handle = (void*)msg->socket_id;
+                    break;
+                } case ESP32_MODEM_EVENT_WEBSOCKET_FAILURE: {
+                    esp32_modem_event_http_websocket_failure * msg = (esp32_modem_event_http_websocket_failure*)data;
+                    ev.type = EVENT_TYPE_WEBSOCKET_FAILURE;
+                    ev.ws.url = esp32c6_get_url(msg->request_id);
+                    ev.ws.err = msg->error;
+                    data = NULL;
+                    // TODO: clear URL after queueing event, will leak for now
+                    break;
+                } case ESP32_MODEM_EVENT_WEBSOCKET_MESSAGE: {
+                    esp32_modem_event_websocket_message * msg = (esp32_modem_event_websocket_message*)data;
+                    ev.type = EVENT_TYPE_WEBSOCKET_MESSAGE;
+                    ev.ws.url = esp32c6_get_url(msg->socket_id & 0x7FFFFFFF);
+                    ev.ws.message.binary = msg->binary;
+                    ev.ws.message.len = data_sz - 4;
+                    ev.ws.message.data = data + 4;
+                    data = NULL;
+                    break;
+                } case ESP32_MODEM_EVENT_WEBSOCKET_CLOSED: {
+                    esp32_modem_event_websocket_closed * msg = (esp32_modem_event_websocket_closed*)data;
+                    ev.type = EVENT_TYPE_WEBSOCKET_FAILURE;
+                    ev.ws.url = esp32c6_get_url(msg->socket_id);
+                    ev.ws.close.code = msg->code;
+                    ev.ws.close.reason = (char*)data + 6;
+                    data = NULL;
+                    // TODO: clear URL after queueing event, will leak for now
+                    break;
+                } case ESP32_MODEM_EVENT_TIME_UPDATE: {
+                    timespec ts = {.tv_sec = *(int64_t*)data, .tv_nsec = 0};
+                    aon_timer_set_time(&ts);
+                    settimeofday((timeval*)&ts, NULL);
+                    ev.type = EVENT_TYPE_NONE;
+                    break;
                 }
                 default: ev.type = EVENT_TYPE_NONE; break;
             }
             event_push(&ev);
-            if (data != NULL) free(data);
         }
-        gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true);
-        gpio_put(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
-        vTaskDelay(pdMS_TO_TICKS(100));
-        gpio_set_dir(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, false);
-        gpio_set_pulls(CRAFTOS_PICO2_MODEM_ESP32C6_PIN_IRQ, true, false);
-        xSemaphoreGive(spi_sem);
+        if (data != NULL) free(data);
     }
 }
 
@@ -487,13 +547,21 @@ static int _modem_open(bool right, void** userp_out) {
     //return write_firmware(); // DEBUG
     uint8_t * res = NULL;
     for (int i = 0; i < 10; i++) {
-        size_t res_sz = do_cmd(ESP32_MODEM_CMD_GET_VERSION, NULL, 0, &res);
+        size_t res_sz = esp32c6_do_cmd(ESP32_MODEM_CMD_GET_VERSION, NULL, 0, &res);
         if (res_sz == 2 && res[0] == ESP32_MODEM_VERSION_MAJOR && res[1] == ESP32_MODEM_VERSION_MINOR) break;
         if (res != NULL) free(res);
         if (i == 9 || (res_sz == 2 && (res[0] != ESP32_MODEM_VERSION_MAJOR || res[1] != ESP32_MODEM_VERSION_MINOR))) return write_firmware();
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     if (res != NULL) free(res);
+    res = NULL;
+    size_t res_sz = esp32c6_do_cmd(ESP32_MODEM_CMD_GET_TIME, NULL, 0, &res);
+    if (res_sz == 8) {
+        timespec ts = {.tv_sec = *(int64_t*)res, .tv_nsec = 0};
+        aon_timer_set_time(&ts);
+        settimeofday((timeval*)&ts, NULL);
+    }
+    if (res) free(res);
     return 0;
 }
 

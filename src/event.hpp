@@ -22,6 +22,12 @@ typedef enum {
     EVENT_TYPE_WIFI_CONNECT,
     EVENT_TYPE_WIFI_DISCONNECT,
     EVENT_TYPE_MODEM_MESSAGE,
+    EVENT_TYPE_HTTP_SUCCESS,
+    EVENT_TYPE_HTTP_FAILURE,
+    EVENT_TYPE_WEBSOCKET_SUCCESS,
+    EVENT_TYPE_WEBSOCKET_FAILURE,
+    EVENT_TYPE_WEBSOCKET_MESSAGE,
+    EVENT_TYPE_WEBSOCKET_CLOSED,
 } event_type_t;
 
 typedef struct {
@@ -65,6 +71,31 @@ typedef union {
         uint8_t * payload;
         void * free_buf;
     } modem;
+    struct {
+        uint32_t type;
+        const char * url;
+        union {
+            void * handle;
+            char * err;
+        };
+    } http;
+    struct {
+        uint32_t type;
+        const char * url;
+        union {
+            void * handle;
+            char * err;
+            struct {
+                int code;
+                char * reason;
+            } close;
+            struct {
+                size_t len;
+                uint8_t * data;
+                bool binary;
+            } message;
+        };
+    } ws;
 } event_t;
 
 extern void event_push(const event_t* event);

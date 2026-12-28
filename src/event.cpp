@@ -94,7 +94,7 @@ void event_pull(craftos_machine_t machine) {
         case EVENT_TYPE_KEY: craftos_event_key(machine, ev.key.keycode, ev.key.repeat); break;
         case EVENT_TYPE_KEY_UP: craftos_event_key_up(machine, ev.key.keycode); break;
         case EVENT_TYPE_CHAR: craftos_event_char(machine, ev.character.c); break;
-        case EVENT_TYPE_TIMER: craftos_event_timer(machine, ev.timer.timerID);
+        case EVENT_TYPE_TIMER: craftos_event_timer(machine, ev.timer.timerID); break;
         case EVENT_TYPE_DISK: craftos_machine_queue_event(machine, "disk", "z", ev.peripheral.side); break;
         case EVENT_TYPE_DISK_EJECT: craftos_machine_queue_event(machine, "disk_eject", "z", ev.peripheral.side); break;
         case EVENT_TYPE_SPEAKER_AUDIO_EMPTY: craftos_machine_queue_event(machine, "speaker_audio_empty", "z", ev.peripheral.side); break;
@@ -135,5 +135,11 @@ void event_pull(craftos_machine_t machine) {
             if (ev.modem.free_buf) free(ev.modem.free_buf);
             break;
         }
+        case EVENT_TYPE_HTTP_SUCCESS: craftos_event_http_success(machine, ev.http.url, ev.http.handle); break;
+        case EVENT_TYPE_HTTP_FAILURE: craftos_event_http_failure(machine, ev.http.url, ev.http.err); free(ev.http.err - 4); break;
+        case EVENT_TYPE_WEBSOCKET_SUCCESS: craftos_event_websocket_success(machine, ev.ws.url, ev.ws.handle); break;
+        case EVENT_TYPE_WEBSOCKET_FAILURE: craftos_event_websocket_failure(machine, ev.ws.url, ev.ws.err); free(ev.ws.err - 4); break;
+        case EVENT_TYPE_WEBSOCKET_MESSAGE: craftos_event_websocket_message(machine, ev.ws.url, ev.ws.message.len, ev.ws.message.data, ev.ws.message.binary); free(ev.ws.message.data - 4); break;
+        case EVENT_TYPE_WEBSOCKET_CLOSED: craftos_event_websocket_closed(machine, ev.ws.url, ev.ws.close.reason, ev.ws.close.code); free(ev.ws.close.reason - 6); break;
     }
 }

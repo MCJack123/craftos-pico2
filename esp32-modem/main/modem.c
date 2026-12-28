@@ -112,6 +112,7 @@ static IRAM_ATTR void modem_cb(void* buf, wifi_promiscuous_pkt_type_t type) {
 }
 
 int modem_open(uint16_t channel) {
+    if (modem_isOpen(channel)) return 0;
     if (num_open_channels == 128) return -1;
     open_channels[num_open_channels] = channel;
     if (num_open_channels++ == 0) {
@@ -125,11 +126,8 @@ int modem_open(uint16_t channel) {
 }
 
 int modem_isOpen(uint16_t channel) {
-    for (int i = 0; i < num_open_channels; i++) {
-        if (open_channels[i] == channel) {
-            return 1;
-        }
-    }
+    for (int i = 0; i < num_open_channels; i++)
+        if (open_channels[i] == channel) return 1;
     return 0;
 }
 

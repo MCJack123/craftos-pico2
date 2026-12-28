@@ -3,15 +3,22 @@
 
 #include <Adafruit_dvhstx.h>
 #include <hardware/vreg.h>
+#include <FreeRTOS.h>
+#include <task.h>
 
 static uint16_t _framebuffer[320 * 240];
 uint16_t * framebuffer = _framebuffer;
 DVHSTX16 display(ADAFRUIT_FRUIT_JAM_CFG, DVHSTX_RESOLUTION_320x240, false, framebuffer);
 uint32_t rgbLEDColor = 0x004000;
 
+void _screen_init(void*) {
+    display.begin();
+    vTaskDelete(NULL);
+}
+
 int screen_init(void) {
     vreg_set_voltage(VREG_VOLTAGE_1_30); // bump voltage since HSTX OC's to 240 MHz
-    display.begin();
+    xTaskCreateAffinitySet(_screen_init, "screen init", 2048, NULL, 1, 2, NULL);
     return 0;
 }
 

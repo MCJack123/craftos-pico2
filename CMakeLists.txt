@@ -49,7 +49,7 @@ include_directories(craftos2-pico
     vendor/freertos-fat/src/FreeRTOS+FAT+CLI/portable/RP2040/
 )
 add_executable(craftos-pico2
-    src/modules/terminal.cpp src/modules/fs.c src/modules/fs_lfs.c src/modules/fs_fat.c #src/modules/http.cpp
+    src/modules/terminal.cpp src/modules/fs.c src/modules/fs_lfs.c src/modules/fs_fat.c src/modules/http_esp32c6.cpp
     src/drivers/hid.cpp src/drivers/screen_st7789.cpp src/drivers/screen_hstx.cpp src/drivers/audio.c src/drivers/1wire.c src/drivers/usb-pio.cpp
     src/peripheral/peripheral_detect.cpp
     src/peripheral/drive.cpp src/peripheral/speaker.cpp src/peripheral/modem_cyw43.cpp src/peripheral/modem_esp32c6.cpp

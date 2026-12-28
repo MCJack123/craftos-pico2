@@ -14,7 +14,7 @@ typedef struct {
     char ssid[33];
     uint8_t bars;
     char mode;
-    wifi_auth_mode_t security;
+    uint8_t security;
 } wifi_status_t;
 
 extern const char* const wifi_security_names[];

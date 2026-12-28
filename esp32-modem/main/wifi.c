@@ -59,6 +59,15 @@ static void on_wifi_connect(void *esp_netif, esp_event_base_t event_base,
     queue_event(buf);
 }
 
+static void on_time_sync(struct timeval *tv) {
+    uint8_t * time_buf = heap_caps_malloc(16, MALLOC_CAP_DMA);
+    memset(time_buf, 0, 16);
+    time_buf[0] = ESP32_MODEM_EVENT_TIME_UPDATE;
+    time_buf[2] = 8;
+    *(int64_t*)(time_buf + 8) = tv->tv_sec;
+    queue_event(time_buf);
+}
+
 static void on_sta_got_ip(void *arg, esp_event_base_t event_base,
                       int32_t event_id, void *event_data)
 {
@@ -71,6 +80,7 @@ static void on_sta_got_ip(void *arg, esp_event_base_t event_base,
         ESP_LOGI(TAG, "- IPv4 address: " IPSTR ",", IP2STR(&event->ip_info.ip));
     }
     esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    config.sync_cb = on_time_sync;
     esp_netif_sntp_init(&config);
 }
 

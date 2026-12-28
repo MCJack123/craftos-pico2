@@ -522,7 +522,7 @@ static TimerHandle_t repeat_tm;
 void hid_init() {
     repeat_tm = xTimerCreate(NULL, pdMS_TO_TICKS(100), true, NULL, repeat_timer);
     xTimerStart(repeat_tm, portMAX_DELAY);
-    xTaskCreate(usb_host_task, "usbd", 4096, NULL, configMAX_PRIORITIES-1, NULL);
+    xTaskCreateAffinitySet(usb_host_task, "usbd", 4096, NULL, configMAX_PRIORITIES-1, 1, NULL);
 }
 
 void hid_deinit() {

@@ -251,6 +251,27 @@ static struct craftos_dirent * F_readdir(craftos_DIR * dir, craftos_machine_t ma
     return m->impl->readdir(m, (DIR_base*)dir, machine);
 }
 
+extern int F_http_request(
+    const char * url,
+    const char * method,
+    const unsigned char * body,
+    size_t body_size,
+    craftos_http_header_t * headers,
+    int redirect,
+    craftos_machine_t machine
+);
+extern int F_http_handle_close(craftos_http_handle_t handle, craftos_machine_t machine);
+extern size_t F_http_handle_read(void * buf, size_t size, size_t count, craftos_http_handle_t handle, craftos_machine_t machine);
+extern int F_http_handle_getc(craftos_http_handle_t handle, craftos_machine_t machine);
+extern long F_http_handle_tell(craftos_http_handle_t handle, craftos_machine_t machine);
+extern int F_http_handle_seek(craftos_http_handle_t handle, long offset, int origin, craftos_machine_t machine);
+extern int F_http_handle_eof(craftos_http_handle_t handle, craftos_machine_t machine);
+extern int F_http_handle_getResponseCode(craftos_http_handle_t handle, craftos_machine_t machine);
+extern void F_http_handle_getResponseHeader(craftos_http_handle_t handle, craftos_http_header_t ** header, craftos_machine_t machine);
+extern int F_http_websocket(const char * url, craftos_http_header_t * headers, craftos_machine_t machine);
+extern void F_websocket_send(craftos_http_websocket_t handle, size_t message_len, const unsigned char * message, int binary, craftos_machine_t machine);
+extern void F_websocket_close(craftos_http_websocket_t handle, craftos_machine_t machine);
+
 extern "C" const craftos_func_t F_func = {
     F_timestamp,
     F_convertPixelValue,
@@ -286,5 +307,16 @@ extern "C" const craftos_func_t F_func = {
     F_opendir,
     F_closedir,
     F_readdir,
-    NULL /* TODO: HTTP */
+    F_http_request,
+    F_http_handle_close,
+    F_http_handle_read,
+    F_http_handle_getc,
+    F_http_handle_tell,
+    F_http_handle_seek,
+    F_http_handle_eof,
+    F_http_handle_getResponseCode,
+    F_http_handle_getResponseHeader,
+    F_http_websocket,
+    F_websocket_send,
+    F_websocket_close
 };
