@@ -18,7 +18,7 @@ void _screen_init(void*) {
 
 int screen_init(void) {
     vreg_set_voltage(VREG_VOLTAGE_1_30); // bump voltage since HSTX OC's to 240 MHz
-    xTaskCreateAffinitySet(_screen_init, "screen init", 2048, NULL, 1, 2, NULL);
+    xTaskCreateAffinitySet(_screen_init, "screen init", 2048, NULL, configMAX_PRIORITIES-1, 2, NULL);
     return 0;
 }
 

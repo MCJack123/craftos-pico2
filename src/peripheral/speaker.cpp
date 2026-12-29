@@ -1,9 +1,14 @@
+#include <board/defs.h>
 #include "peripheral.hpp"
 #include "../drivers/audio.h"
 #include "../event.hpp"
 #include <FreeRTOS.h>
 #include <task.h>
 #include <stdlib.h>
+#ifdef CRAFTOS_PICO2_SPEAKER_TLV320
+#include "../drivers/tlv320dac3100.h"
+#include <hardware/gpio.h>
+#endif
 
 struct speaker_state {
     audio_output_t output;
@@ -69,12 +74,55 @@ static int speaker_stop(lua_State *L) {
     return 0;
 }
 
+#ifdef CRAFTOS_PICO2_SPEAKER_TLV320
+
+void init_tlv320() {
+    static tlv320dac3100_t dac_inst;
+    gpio_set_function(CRAFTOS_PICO2_SPEAKER_TLV320_PIN_SDA, GPIO_FUNC_I2C);
+    gpio_set_function(CRAFTOS_PICO2_SPEAKER_TLV320_PIN_SCL, GPIO_FUNC_I2C);
+    i2c_init(CRAFTOS_PICO2_SPEAKER_TLV320_I2C, 400000);
+    tlv320_init(&dac_inst, CRAFTOS_PICO2_SPEAKER_TLV320_I2C, 0x18);
+    tlv320_set_codec_interface(&dac_inst, TLV320DAC3100_FORMAT_I2S, TLV320DAC3100_DATA_LEN_16, false, false);
+    tlv320_set_codec_clock_input(&dac_inst, TLV320DAC3100_CODEC_CLKIN_PLL);
+    tlv320_set_pll_clock_input(&dac_inst, TLV320DAC3100_PLL_CLKIN_BCLK);
+    tlv320_set_pll_values(&dac_inst, 1, 8, 8, 0);
+    tlv320_set_ndac(&dac_inst, true, 8);
+    tlv320_set_mdac(&dac_inst, true, 2);
+    tlv320_set_dosr(&dac_inst, 128);
+    tlv320_power_pll(&dac_inst, true);
+    tlv320_set_dac_data_path(&dac_inst, true, true, TLV320_DAC_PATH_NORMAL, TLV320_DAC_PATH_NORMAL, TLV320_VOLUME_STEP_1SAMPLE);
+    tlv320_configure_analog_inputs(&dac_inst, TLV320_DAC_ROUTE_MIXER, TLV320_DAC_ROUTE_MIXER, false, false, false, true);
+    tlv320_set_dac_volume_control(&dac_inst, false, false, TLV320_VOL_INDEPENDENT);
+    tlv320_set_channel_volume(&dac_inst, false, 0);
+    tlv320_set_channel_volume(&dac_inst, true, 0);
+    tlv320_enable_speaker(&dac_inst, true);
+    tlv320_configure_spk_pga(&dac_inst, TLV320_SPK_GAIN_24DB, true);
+    tlv320_set_spk_volume(&dac_inst, true, 0);
+    tlv320_configure_headphone_driver(&dac_inst, true, true, TLV320_HP_COMMON_1_50V, false);
+    tlv320_set_hpl_volume(&dac_inst, true, 60);
+    tlv320_set_hpr_volume(&dac_inst, true, 60);
+    tlv320_configure_hpl_pga(&dac_inst, 0, true);
+    tlv320_configure_hpr_pga(&dac_inst, 0, true);
+    tlv320_set_channel_volume(&dac_inst, false, 24.0);
+    tlv320_set_channel_volume(&dac_inst, true, 24.0);
+}
+
+#endif
+
 static speaker_state states[2];
 
 static int speaker_open(bool right, void** userp_out) {
     speaker_state * speaker = &states[right ? 1 : 0];
     *userp_out = speaker;
-    speaker->output = audio_init(right ? 33 : 9, 48000);
+    speaker->output = NULL;
+#ifdef CRAFTOS_PICO2_SPEAKER_TLV320
+    init_tlv320();
+#endif
+#if defined(CRAFTOS_PICO2_SPEAKER_PWM)
+    speaker->output = audio_init_pwm(right ? CRAFTOS_PICO2_PERIPHERAL_RIGHT_CS : CRAFTOS_PICO2_PERIPHERAL_LEFT_CS, 48000);
+#elif defined(CRAFTOS_PICO2_SPEAKER_I2S)
+    speaker->output = audio_init_i2s(CRAFTOS_PICO2_SPEAKER_I2S_PIN_DAT, CRAFTOS_PICO2_SPEAKER_I2S_PIN_BCLK, CRAFTOS_PICO2_SPEAKER_I2S_PIN_WS, 48000);
+#endif
     if (speaker->output == NULL) return -1;
     speaker->isRight = right;
     xTaskCreate(mixer_task, "speaker", 512, speaker->output, 4, &speaker->task);

@@ -64,7 +64,9 @@ typedef void (*audio_callback)(audio_output_t output, const uint8_t *samples, vo
  * @param audio_pin Audio pin number
  * @param sample_freq Sample frequency
  */
-audio_output_t audio_init(int audio_pin, int sample_freq);
+audio_output_t audio_init_pwm(int audio_pin, int sample_freq);
+
+audio_output_t audio_init_i2s(int dat_pin, int mclk_pin, int ws_pin, int sample_freq);
 
 /**
  * @brief Get audio buffer

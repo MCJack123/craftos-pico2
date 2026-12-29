@@ -64,6 +64,7 @@ void app_main(void* arg) {
     now.tv_nsec = 0;
     now.tv_sec = 1790812800; // 2026-10-01T00:00:00Z
     aon_timer_start(&now);
+    settimeofday((timeval*)&now, NULL);
     machine_main(arg);
 }
 

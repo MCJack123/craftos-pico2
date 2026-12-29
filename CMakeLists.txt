@@ -22,7 +22,7 @@ cmake_minimum_required(VERSION 3.12)
 include(pico_sdk_import.cmake)
 
 # We also need PICO EXTRAS
-#include(pico_extras_import.cmake)
+include(pico_extras_import.cmake)
 
 # We also need Pimoroni
 include(pimoroni_pico_import.cmake)
@@ -33,7 +33,7 @@ include(FreeRTOS_Kernel_import.cmake)
 project(craftos-pico2 C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DPICO_MALLOC_PANIC=0 -DPICO_MAX_SHARED_IRQ_HANDLERS=8 -DCYW43_CONFIG_FILE='<cyw43_config_craftos.h>' -DHTTP_WEBSOCK=1 -DCFG_OS_FREERTOS=1 -DSFE_RP2350_XIP_CSI_PIN=47")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DPICO_MALLOC_PANIC=0 -DPICO_MAX_SHARED_IRQ_HANDLERS=8 -DCYW43_CONFIG_FILE='<cyw43_config_craftos.h>' -DHTTP_WEBSOCK=1 -DCFG_OS_FREERTOS=1 -DSFE_RP2350_XIP_CSI_PIN=47 -DPICO_AUDIO_I2S_PIO=2")
 set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -DPICO_MAX_SHARED_IRQ_HANDLERS=8")
 set(CMAKE_C_FLAGS_DEBUG "-g -O0")
 
@@ -50,7 +50,7 @@ include_directories(craftos2-pico
 )
 add_executable(craftos-pico2
     src/modules/terminal.cpp src/modules/fs.c src/modules/fs_lfs.c src/modules/fs_fat.c src/modules/http_esp32c6.cpp
-    src/drivers/hid.cpp src/drivers/screen_st7789.cpp src/drivers/screen_hstx.cpp src/drivers/audio.c src/drivers/1wire.c src/drivers/usb-pio.cpp
+    src/drivers/hid.cpp src/drivers/screen_st7789.cpp src/drivers/screen_hstx.cpp src/drivers/audio.c src/drivers/1wire.c src/drivers/usb-pio.cpp src/drivers/tlv320dac3100.c
     src/peripheral/peripheral_detect.cpp
     src/peripheral/drive.cpp src/peripheral/speaker.cpp src/peripheral/modem_cyw43.cpp src/peripheral/modem_esp32c6.cpp
     src/machine.cpp src/event.cpp src/funcs.cpp
@@ -167,7 +167,7 @@ pico_enable_stdio_uart(craftos-pico2 1)
 pico_set_printf_implementation(craftos-pico2 compiler)
 
 target_link_libraries(craftos-pico2 PRIVATE
-    pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync pico_async_context_freertos
+    pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync pico_async_context_freertos pico_audio_i2s
     pico_cyw43_driver pico_cyw43_arch_lwip_sys_freertos pico_lwip pico_lwip_mbedtls pico_mbedtls
     hardware_pwm hardware_spi hardware_dma hardware_pio hardware_flash hardware_adc hardware_clocks hardware_timer
     rgbled

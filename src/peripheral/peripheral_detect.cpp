@@ -88,7 +88,7 @@ static void peripheral_detect_task(void* unused) {
     while (machine == NULL) vTaskDelay(1);
 
     int last_id[2] = {-1, -1};
-    void* userp[2] = {NULL, NULL};
+    void* userp[3] = {NULL, NULL, NULL};
 #if defined(CRAFTOS_PICO2_PERIPHERAL_RIGHT_SOCKET) || defined(CRAFTOS_PICO2_PERIPHERAL_LEFT_SOCKET)
     while (true) {
         for (int isRight = 0; isRight < 2; isRight++) {
@@ -151,6 +151,18 @@ static void peripheral_detect_task(void* unused) {
             event.peripheral.side = "right";
             event_push(&event);
             craftos_machine_peripheral_attach(machine, "right", peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->types, peripherals[CRAFTOS_PICO2_PERIPHERAL_RIGHT_STATIC]->funcs, userp[true]);
+        }
+    }
+#endif
+
+#ifdef CRAFTOS_PICO2_PERIPHERAL_TOP_STATIC
+    {
+        if (peripherals[CRAFTOS_PICO2_PERIPHERAL_TOP_STATIC]->open(true, &userp[2]) == 0) {
+            event_t event;
+            event.type = EVENT_TYPE_PERIPHERAL;
+            event.peripheral.side = "top";
+            event_push(&event);
+            craftos_machine_peripheral_attach(machine, "top", peripherals[CRAFTOS_PICO2_PERIPHERAL_TOP_STATIC]->types, peripherals[CRAFTOS_PICO2_PERIPHERAL_TOP_STATIC]->funcs, userp[2]);
         }
     }
 #endif
