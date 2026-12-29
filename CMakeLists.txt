@@ -154,7 +154,7 @@ if(PICO_BOARD MATCHES adafruit_fruit_jam)
 elseif(PICO_BOARD MATCHES pimoroni_pico_plus_2)
     message(STATUS "Building for Pimoroni Pico Plus 2")
 
-    set(MY_LIBRARIES st7789 pico_graphics)
+    set(MY_LIBRARIES st7789 pico_graphics pico_cyw43_driver pico_cyw43_arch_lwip_sys_freertos pico_lwip pico_lwip_mbedtls pico_mbedtls)
     include(drivers/st7789/st7789)
     include(libraries/pico_graphics/pico_graphics)
 
@@ -167,8 +167,7 @@ pico_enable_stdio_uart(craftos-pico2 1)
 pico_set_printf_implementation(craftos-pico2 compiler)
 
 target_link_libraries(craftos-pico2 PRIVATE
-    pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync pico_async_context_freertos pico_audio_i2s
-    pico_cyw43_driver pico_cyw43_arch_lwip_sys_freertos pico_lwip pico_lwip_mbedtls pico_mbedtls
+    pico_multicore pico_stdlib pico_platform pico_flash pico_time pico_aon_timer pico_sync pico_async_context_freertos pico_audio_i2s pico_unique_id pico_rand
     hardware_pwm hardware_spi hardware_dma hardware_pio hardware_flash hardware_adc hardware_clocks hardware_timer
     rgbled
     FreeRTOS-Kernel FreeRTOS-Kernel-Heap4

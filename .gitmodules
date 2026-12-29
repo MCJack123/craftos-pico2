@@ -3,7 +3,7 @@
 	url = https://github.com/raspberrypi/FreeRTOS-Kernel
 [submodule "sparkfun-pico"]
 	path = vendor/sparkfun-pico
-	url = https://github.com/sparkfun/sparkfun-pico
+	url = https://github.com/MCJack123/sparkfun-pico
 [submodule "littlefs"]
 	path = vendor/littlefs
 	url = https://github.com/littlefs-project/littlefs
@@ -12,17 +12,17 @@
 	url = https://github.com/MCJack123/craftos-base
 [submodule "vendor/freertos-fat"]
 	path = vendor/freertos-fat
-	url = https://github.com/carlk3/FreeRTOS-FAT-CLI-for-RPi-Pico
+	url = https://github.com/MCJack123/FreeRTOS-FAT-CLI-for-RPi-Pico
 [submodule "vendor/qoraal-http"]
 	path = vendor/qoraal-http
 	url = https://github.com/navaro/qoraal-http
 [submodule "vendor/pico-arduino-compat"]
 	path = vendor/pico-arduino-compat
-	url = https://github.com/RayNieport/pico-arduino-compat
+	url = https://github.com/MCJack123/pico-arduino-compat
 	update = none
 [submodule "vendor/adafruit-dvi-hstx/adafruit-dvi-hstx"]
 	path = vendor/adafruit-dvi-hstx/adafruit-dvi-hstx
-	url = https://github.com/adafruit/Adafruit-DVI-HSTX
+	url = https://github.com/MCJack123/Adafruit-DVI-HSTX
 [submodule "vendor/Pico-PIO-USB"]
 	path = vendor/Pico-PIO-USB
 	url = https://github.com/sekigon-gonnoc/Pico-PIO-USB

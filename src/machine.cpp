@@ -13,7 +13,6 @@ extern "C" {
 #include <pico/bootrom.h>
 #include <boot/picoboot_constants.h>
 #include <sfe_pico_alloc.h>
-#include <cyw43_ll.h>
 
 extern "C" {
     extern const unsigned char craftos2_rom[];

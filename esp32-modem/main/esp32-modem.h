@@ -73,7 +73,7 @@ enum esp32_modem_http_methods {
 };
 
 #define ESP32_MODEM_VERSION_MAJOR 2
-#define ESP32_MODEM_VERSION_MINOR 2
+#define ESP32_MODEM_VERSION_MINOR 3
 
 /*
 
